@@ -12,6 +12,12 @@
 
 namespace lyren::spotify {
 
+    struct Health {
+        bool logged_in = false;
+        std::string name;
+        std::string avatar;
+    };
+
     struct Resolved {
         Track track;
         Stream stream;
@@ -23,7 +29,8 @@ namespace lyren::spotify {
     public:
         Client(Loop &loop, net::Http &http);
 
-        Task<Result<Resolved>> resolve(std::string_view track_uri, std::optional<int> bitrate);
+        Task<Result<Health>> health(std::string_view service_url, std::string_view service_token);
+        Task<Result<Resolved>> resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token);
 
     private:
         Loop &loop_;

@@ -6,7 +6,7 @@
 #include "async.hpp"
 #include "http_server.hpp"
 #include "spotify/client.hpp"
-#include "temp_dir.hpp"
+#include "spotify/spotify.hpp"
 
 using namespace lyren;
 
@@ -17,27 +17,22 @@ namespace {
     constexpr std::string_view key_hex = "d05ce1c0fb396e603be0e7c15934941f";
 
     std::string resolve_body() {
-        return std::string(R"({"ok":true,"data":{"track":{)") +
-               R"("id":")" + std::string(track_id) + R"(","uri":"spotify:track:)" + std::string(track_id) +
+        return std::string(R"({"ok":true,"data":{"track":{)") + R"("id":")" + std::string(track_id) + R"(","uri":"spotify:track:)" + std::string(track_id) +
                R"(","title":"Never Gonna Give You Up","artist":"Rick Astley","artists":[{"id":"artist","name":"Rick Astley"}],"album":{"id":"album","name":"Whenever You Need Somebody"},"cover":"https://i.scdn.co/image/x","duration_ms":213560,"explicit":false,"playable":true},)" +
-               R"("stream":{"url":"https://audio.example/x","key_hex":")" + std::string(key_hex) +
-               R"(","format":"OGG_VORBIS_320","skip":167}}})";
+               R"("stream":{"url":"https://audio.example/x","key_hex":")" + std::string(key_hex) + R"(","format":"OGG_VORBIS_320","skip":167}}})";
     }
 } // namespace
 
 TEST_CASE("Spotify client maps the local service resolve response") {
-    test::ScopedEnv token("LYREN_SPOTIFY_SERVICE_TOKEN", "test-token");
     test::Server server([](std::string_view request) {
         CHECK(request.starts_with("POST /resolve HTTP/1.1"));
         CHECK(request.contains("Authorization: Bearer test-token"));
         return test::ok(resolve_body());
     });
-    test::ScopedEnv actual_url("LYREN_SPOTIFY_SERVICE_URL", server.url().c_str());
-
     Loop loop;
     net::Http http;
     spotify::Client client{loop, http};
-    auto result = run(loop, client.resolve("spotify:track:4uLU6hMCjMI75M1A2tKUQC", 320));
+    auto result = run(loop, client.resolve("spotify:track:4uLU6hMCjMI75M1A2tKUQC", 320, server.url(), "test-token"));
     REQUIRE(result);
     CHECK(result->track.source == Source::spotify);
     CHECK(result->track.id == track_id);
@@ -54,16 +49,48 @@ TEST_CASE("Spotify client maps the local service resolve response") {
 }
 
 TEST_CASE("Spotify client reports a service error") {
-    test::ScopedEnv token("LYREN_SPOTIFY_SERVICE_TOKEN", "");
     test::Server server([](std::string_view) {
         return test::ok(R"({"ok":false,"error":{"code":"auth_required","message":"Spotify session expired"}})");
     });
-    test::ScopedEnv url("LYREN_SPOTIFY_SERVICE_URL", server.url().c_str());
-
     Loop loop;
     net::Http http;
     spotify::Client client{loop, http};
-    auto result = run(loop, client.resolve("spotify:track:4uLU6hMCjMI75M1A2tKUQC", 320));
+    auto result = run(loop, client.resolve("spotify:track:4uLU6hMCjMI75M1A2tKUQC", 320, server.url(), ""));
     REQUIRE_FALSE(result);
     CHECK(result.error() == "Spotify session expired");
+}
+
+TEST_CASE("Spotify provider saves service settings and validates the account") {
+    test::Server server([](std::string_view request) {
+        CHECK(request.starts_with("GET /health HTTP/1.1"));
+        if (request.contains("Authorization: Bearer saved-token")) {
+            return test::ok(
+                R"({"ok":true,"data":{"service":"spotify-local","version":"0.1.0","logged_in":true,"account":{"id":"u","name":"Listener","avatar":"https://i.scdn.co/image/x"},"device_name":"spotify-local"}})");
+        }
+        return test::ok(R"({"ok":true,"data":{"service":"spotify-local","version":"0.1.0","logged_in":false,"device_name":"spotify-local"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Spotify provider{loop, http};
+    const std::string settings = std::format(R"({{"service_url":"{}","service_token":"saved-token"}})", server.url());
+    REQUIRE(run(loop, provider.import_session(settings)));
+    CHECK(provider.logged_in());
+    CHECK(provider.session().at("service_url") == server.url());
+    CHECK(provider.session().at("service_token") == "saved-token");
+    auto account = run(loop, provider.account());
+    REQUIRE(account);
+    CHECK(account->name == "Listener");
+
+    auto check = run(loop, provider.check_session(settings));
+    CHECK(check.signer.state == SessionCheck::State::ok);
+    CHECK(check.account.state == SessionCheck::State::ok);
+
+    auto logout = [&]() -> Task<Result<void>> {
+        co_await provider.logout();
+        co_return Result<void>{};
+    };
+    REQUIRE(run(loop, logout()));
+    CHECK_FALSE(provider.logged_in());
+    CHECK(provider.session().empty());
 }

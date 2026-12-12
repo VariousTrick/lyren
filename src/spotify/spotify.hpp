@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/string_map.hpp"
 #include "media/provider.hpp"
 #include "spotify/client.hpp"
 
@@ -11,7 +12,21 @@ namespace lyren::spotify {
     public:
         Spotify(Loop &loop, net::Http &http);
 
+        StringMap<std::string> &session() override {
+            return session_;
+        }
+        void on_session_changed(std::move_only_function<void()> changed) override {
+            on_session_ = std::move(changed);
+        }
         Task<Result<void>> initialize() override;
+        Task<Result<void>> import_session(std::string json) override;
+        Task<SessionCheck> check_session(std::string json) override;
+        bool logged_in() const override {
+            return logged_in_;
+        }
+        Task<Result<Account>> account() override;
+        Task<void> logout() override;
+
         Task<Result<Batch>> search(std::string query, SearchKind kind, int offset, int limit) override;
         Task<Result<Stream>> stream(Track track, Quality quality) override;
         Task<Result<std::vector<LyricLine>>> lyrics(Track track) override;
@@ -20,6 +35,10 @@ namespace lyren::spotify {
 
     private:
         Client client_;
+        StringMap<std::string> session_;
+        std::move_only_function<void()> on_session_;
+        bool logged_in_ = false;
+        std::string account_name_, account_avatar_;
     };
 
 } // namespace lyren::spotify

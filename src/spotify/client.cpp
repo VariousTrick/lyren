@@ -18,18 +18,20 @@ namespace lyren::spotify {
     namespace {
         using Json = json::Value;
 
-        std::string service_url() {
-            const char *value = std::getenv("LYREN_SPOTIFY_SERVICE_URL");
-            std::string url = value && *value ? value : "http://127.0.0.1:8787";
-            while (!url.empty() && url.back() == '/') {
-                url.pop_back();
+        std::string normalized_url(std::string_view url) {
+            std::string out(url);
+            while (!out.empty() && out.back() == '/') {
+                out.pop_back();
             }
-            return url;
+            return out;
         }
 
-        std::string service_token() {
-            const char *value = std::getenv("LYREN_SPOTIFY_SERVICE_TOKEN");
-            return value && *value ? value : std::string{};
+        std::vector<std::string> auth_headers(std::string_view token) {
+            std::vector<std::string> headers;
+            if (!token.empty()) {
+                headers.push_back("Authorization: Bearer " + std::string(token));
+            }
+            return headers;
         }
 
         std::optional<crypto::Aes128Key> parse_key(std::string_view hex) {
@@ -88,6 +90,14 @@ namespace lyren::spotify {
             return track;
         }
 
+        Result<Health> parse_health(const Json &value) {
+            Health health{.logged_in = json::boolean(json::field(value, "logged_in"))};
+            const auto &account = json::field(value, "account");
+            health.name = json::text(account, "name");
+            health.avatar = json::text(account, "avatar");
+            return health;
+        }
+
         Result<Stream> parse_stream(const Json &value) {
             Stream stream;
             stream.url = json::text(value, "url");
@@ -107,13 +117,31 @@ namespace lyren::spotify {
     : loop_(loop),
       http_(http) {}
 
-    Task<Result<Resolved>> Client::resolve(std::string_view track_uri, std::optional<int> bitrate) {
-        const std::string body = std::format(R"({{"track":"{}","bitrate":{}}})", track_uri, bitrate.value_or(320));
-        std::vector<std::string> headers{"Content-Type: application/json"};
-        if (const std::string token = service_token(); !token.empty()) {
-            headers.push_back("Authorization: Bearer " + token);
+    Task<Result<Health>> Client::health(std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        auto response = co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + "/health", .headers = std::move(headers)}, net::Retry::network);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
         }
-        auto response = co_await net::fetch_retry(loop_, http_, {.url = service_url() + "/resolve", .body = body, .headers = std::move(headers)}, net::Retry::network);
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        if (response.status < 200 || response.status >= 300) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return parse_health(json::field(value, "data"));
+    }
+
+    Task<Result<Resolved>> Client::resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token) {
+        const std::string body = std::format(R"({{"track":"{}","bitrate":{}}})", track_uri, bitrate.value_or(320));
+        auto headers = auth_headers(service_token);
+        headers.push_back("Content-Type: application/json");
+        auto response =
+            co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + "/resolve", .body = body, .headers = std::move(headers)}, net::Retry::network);
         if (!response.error.empty()) {
             co_return std::unexpected("Spotify service is not running; start it and try again");
         }

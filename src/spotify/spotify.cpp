@@ -2,9 +2,15 @@
 
 #include <format>
 
+#include <glaze/glaze.hpp>
+
+#include "core/json.hpp"
+
 namespace lyren::spotify {
 
     namespace {
+        using Json = json::Value;
+
         std::string track_uri(std::string_view id) {
             return id.starts_with("spotify:") ? std::string(id) : std::format("spotify:track:{}", id);
         }
@@ -22,16 +28,104 @@ namespace lyren::spotify {
             }
             return 320;
         }
+
+        Result<StringMap<std::string>> parse_settings(std::string_view text) {
+            StringMap<std::string> settings;
+            if (glz::read_json(settings, text)) {
+                return std::unexpected("Could not parse Spotify service settings");
+            }
+            const auto &url = get(settings, "service_url");
+            if (!url.starts_with("http://") && !url.starts_with("https://")) {
+                return std::unexpected("Spotify service URL must start with http:// or https://");
+            }
+            if (url.find(' ') != std::string::npos) {
+                return std::unexpected("Spotify service URL must not contain spaces");
+            }
+            return settings;
+        }
     } // namespace
 
     Spotify::Spotify(Loop &loop, net::Http &http)
     : client_(loop, http) {
         capabilities.search = {false, false, false, false, false};
-        capabilities.accounts = false;
+        capabilities.accounts = true;
+        capabilities.session_import = true;
     }
 
     Task<Result<void>> Spotify::initialize() {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return Result<void>{};
+        }
+        if (auto health = co_await client_.health(url, get(session_, "service_token")); health) {
+            logged_in_ = health->logged_in;
+            account_name_ = health->name;
+            account_avatar_ = health->avatar;
+        } else {
+            logged_in_ = false;
+        }
         co_return Result<void>{};
+    }
+
+    Task<Result<void>> Spotify::import_session(std::string text) {
+        auto settings = parse_settings(text);
+        if (!settings) {
+            co_return std::unexpected(settings.error());
+        }
+        const auto &url = get(*settings, "service_url");
+        auto health = co_await client_.health(url, get(*settings, "service_token"));
+        if (!health) {
+            co_return std::unexpected(health.error());
+        }
+        session_ = std::move(*settings);
+        logged_in_ = health->logged_in;
+        account_name_ = health->name;
+        account_avatar_ = health->avatar;
+        if (on_session_) {
+            on_session_();
+        }
+        co_return Result<void>{};
+    }
+
+    Task<SessionCheck> Spotify::check_session(std::string text) {
+        using State = SessionCheck::State;
+        SessionCheck check;
+        auto settings = parse_settings(text);
+        if (!settings) {
+            check.signer = {State::failed, settings.error()};
+            co_return check;
+        }
+        check.signer = {State::ok, get(*settings, "service_url")};
+        check.identity = {State::skipped, "Not required"};
+        auto health = co_await client_.health(get(*settings, "service_url"), get(*settings, "service_token"));
+        if (!health) {
+            check.account = {State::failed, health.error()};
+            co_return check;
+        }
+        if (!health->logged_in) {
+            check.account = {State::failed, "Spotify is not signed in"};
+            co_return check;
+        }
+        check.account = {State::ok, health->name.empty() ? std::string("Signed in") : health->name};
+        co_return check;
+    }
+
+    Task<Result<Account>> Spotify::account() {
+        if (!logged_in_) {
+            co_return std::unexpected("Connect a running Spotify service and sign in");
+        }
+        co_return Account{.id = account_name_, .name = account_name_, .avatar = account_avatar_};
+    }
+
+    Task<void> Spotify::logout() {
+        session_.clear();
+        logged_in_ = false;
+        account_name_.clear();
+        account_avatar_.clear();
+        if (on_session_) {
+            on_session_();
+        }
+        co_return;
     }
 
     Task<Result<Batch>> Spotify::search(std::string, SearchKind, int, int) {
@@ -39,7 +133,11 @@ namespace lyren::spotify {
     }
 
     Task<Result<Stream>> Spotify::stream(Track track, Quality quality) {
-        auto resolved = co_await client_.resolve(track_uri(track.id), bitrate_for(quality));
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        auto resolved = co_await client_.resolve(track_uri(track.id), bitrate_for(quality), url, get(session_, "service_token"));
         if (!resolved) {
             co_return std::unexpected(resolved.error());
         }
@@ -55,7 +153,11 @@ namespace lyren::spotify {
     }
 
     Task<Result<Track>> Spotify::track_detail(std::string id) {
-        auto resolved = co_await client_.resolve(track_uri(id), 320);
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        auto resolved = co_await client_.resolve(track_uri(id), 320, url, get(session_, "service_token"));
         if (!resolved) {
             co_return std::unexpected(resolved.error());
         }

@@ -246,6 +246,10 @@ namespace lyren {
             return false;
         }
         const auto &session = env_.provider(source).session();
+        const auto service = session.find("service_url");
+        if (service != session.end() && !service->second.empty()) {
+            return true;
+        }
         const auto it = session.find("signer_url");
         return it != session.end() && !it->second.empty();
     }
@@ -267,6 +271,14 @@ namespace lyren {
             const auto v = get(map, a);
             return std::string(v.empty() ? get(map, b) : v);
         };
+        if (sign_in_.source == Source::spotify) {
+            sign_in_.signer_url = first_val("service_url", "signer_url");
+            sign_in_.signer_token = first_val("service_token", "signer_token");
+            sign_in_.error.clear();
+            sign_in_.check.reset();
+            sign_in_.settings = compose_settings();
+            return true;
+        }
         sign_in_.signer_url = std::string(get(map, "signer_url"));
         sign_in_.signer_token = std::string(get(map, "signer_token"));
         sign_in_.cookie = first_val("cookie", "cookie_jar");
@@ -284,6 +296,13 @@ namespace lyren {
 
     std::string Accounts::compose_settings() const {
         StringMap<std::string> out;
+        if (sign_in_.source == Source::spotify) {
+            out["service_url"] = sign_in_.signer_url;
+            if (!sign_in_.signer_token.empty()) {
+                out["service_token"] = sign_in_.signer_token;
+            }
+            return *glz::write_json(out);
+        }
         out["signer_url"] = sign_in_.signer_url;
         if (!sign_in_.signer_token.empty()) {
             out["signer_token"] = sign_in_.signer_token;
@@ -308,13 +327,21 @@ namespace lyren {
         auto &p = env_.provider(source);
         if (p.capabilities.session_import) {
             const auto &s = p.session();
-            sign_in_.signer_url = std::string(get(s, "signer_url"));
-            sign_in_.signer_token = std::string(get(s, "signer_token"));
-            sign_in_.cookie = std::string(get(s, "cookie_jar"));
-            sign_in_.device_id = std::string(get(s, "custom_device_id"));
-            sign_in_.iid = std::string(get(s, "custom_iid"));
-            sign_in_.fp = std::string(get(s, "custom_fp"));
-            sign_in_.show_advanced = !sign_in_.device_id.empty() || !sign_in_.iid.empty() || !sign_in_.fp.empty();
+            if (source == Source::spotify) {
+                sign_in_.signer_url = std::string(get(s, "service_url"));
+                if (sign_in_.signer_url.empty()) {
+                    sign_in_.signer_url = "http://127.0.0.1:8787";
+                }
+                sign_in_.signer_token = std::string(get(s, "service_token"));
+            } else {
+                sign_in_.signer_url = std::string(get(s, "signer_url"));
+                sign_in_.signer_token = std::string(get(s, "signer_token"));
+                sign_in_.cookie = std::string(get(s, "cookie_jar"));
+                sign_in_.device_id = std::string(get(s, "custom_device_id"));
+                sign_in_.iid = std::string(get(s, "custom_iid"));
+                sign_in_.fp = std::string(get(s, "custom_fp"));
+                sign_in_.show_advanced = !sign_in_.device_id.empty() || !sign_in_.iid.empty() || !sign_in_.fp.empty();
+            }
         } else if (p.capabilities.qr_login) {
             spawn(scan());
         }
@@ -357,7 +384,7 @@ namespace lyren {
                 if (source == self->browser_.active()) {
                     self->browser_.ensure();
                 }
-                self->env_.notify(std::string(lyren::tr("Disconnected signing service")), "log-out");
+                self->env_.notify(std::string(lyren::tr(source == Source::spotify ? "Disconnected Spotify service" : "Disconnected signing service")), "log-out");
                 self->env_.redraw();
             }(this, source));
             return;

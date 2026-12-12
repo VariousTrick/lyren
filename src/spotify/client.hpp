@@ -35,6 +35,11 @@ namespace lyren::spotify {
         ArtistInfo artist;
     };
 
+    struct LibraryResult {
+        Card liked;
+        std::vector<Card> items;
+    };
+
     // Minimal client for the local Spotify service. Lyren never talks to Spotify directly; this service
     // only returns track metadata and an audio URL/key pair that the player decrypts itself.
     class Client {
@@ -52,6 +57,9 @@ namespace lyren::spotify {
         Task<Result<Batch>> artist_albums(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token);
         Task<Result<std::vector<std::pair<std::string, std::string>>>> artist_intro(std::string_view id, std::string_view service_url, std::string_view service_token);
         Task<Result<PlaylistInfo>> playlist(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token);
+        Task<Result<LibraryResult>> library_playlists(std::string_view service_url, std::string_view service_token);
+        Task<Result<Batch>> liked_tracks(int offset, int limit, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> like(std::string_view track_id, bool on, std::string_view service_url, std::string_view service_token);
         Task<Result<Resolved>> resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token);
 
     private:

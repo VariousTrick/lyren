@@ -38,6 +38,9 @@ namespace lyren::spotify {
         Task<Result<Batch>> artist_albums(std::string id, int offset) override;
         Task<Result<std::vector<std::pair<std::string, std::string>>>> artist_intro(std::string id) override;
         Task<Result<PlaylistInfo>> playlist(Card card) override;
+        Task<Result<std::pair<Card, std::vector<Card>>>> user_playlists(std::string uid) override;
+        Task<Result<std::vector<std::string>>> liked_ids(std::string uid) override;
+        Task<Result<void>> like(Track track, bool on) override;
 
     private:
         Client client_;

@@ -212,6 +212,53 @@ namespace lyren::spotify {
         co_return json::field(value, "data");
     }
 
+    Task<Result<LibraryResult>> Client::library_playlists(std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json("/library/playlists", service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        LibraryResult result;
+        auto liked = parse_card(json::field(*data, "liked"));
+        if (!liked) {
+            co_return std::unexpected(liked.error());
+        }
+        result.liked = std::move(*liked);
+        for (const auto &item : json::array(json::field(*data, "items"))) {
+            auto card = parse_card(item);
+            if (!card) {
+                co_return std::unexpected(card.error());
+            }
+            result.items.push_back(std::move(*card));
+        }
+        co_return result;
+    }
+
+    Task<Result<Batch>> Client::liked_tracks(int offset, int limit, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/library/liked?offset={}&limit={}", offset, limit), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return parse_track_page(*data);
+    }
+
+    Task<Result<void>> Client::like(std::string_view track_id, bool on, std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        headers.push_back("Content-Type: application/json");
+        const std::string body = std::format(R"({{"track":"{}","on":{}}})", track_id, on ? "true" : "false");
+        auto response = co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + "/like", .body = body, .headers = std::move(headers)}, net::Retry::never);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return Result<void>{};
+    }
+
     Task<Result<AlbumInfo>> Client::album(std::string_view id, std::string_view service_url, std::string_view service_token) {
         auto data = co_await get_json(std::format("/albums/{}", id), service_url, service_token);
         if (!data) {

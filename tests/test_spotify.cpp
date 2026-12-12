@@ -200,3 +200,41 @@ TEST_CASE("Spotify client parses album, artist and playlist pages") {
     CHECK(playlist->creator == "Spotify");
     REQUIRE(playlist->tracks.size() == 1);
 }
+
+TEST_CASE("Spotify client parses library playlists, liked songs and writes likes") {
+    const std::string track =
+        R"({"id":"4uLU6hMCjMI75M1A2tKUQC","uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC","title":"Never Gonna Give You Up","artist":"Rick Astley","artists":[],"album":{"id":"a","name":"Whenever You Need Somebody"},"cover":"","duration_ms":213560,"explicit":false,"playable":true})";
+    std::atomic<int> likes{0};
+    test::Server server([&](std::string_view request) {
+        if (request.starts_with("GET /library/playlists")) {
+            return test::ok(
+                R"({"ok":true,"data":{"liked":{"kind":"playlist","id":"liked","title":"Liked Songs","subtitle":"","cover":"","count":1,"count_kind":"songs","owned":false,"collectable":false},"items":[{"kind":"playlist","id":"p","title":"Hits","subtitle":"Spotify","cover":"","count":1,"count_kind":"songs","owned":false,"collectable":false}]}})");
+        }
+        if (request.starts_with("GET /library/liked")) {
+            return test::ok(std::format(R"({{"ok":true,"data":{{"items":[{}],"next":null,"total":1}}}})", track));
+        }
+        if (request.starts_with("POST /like")) {
+            ++likes;
+            CHECK(request.contains("\"track\":\"4uLU6hMCjMI75M1A2tKUQC\""));
+            CHECK(request.contains("\"on\":true"));
+            return test::ok(R"({"ok":true,"data":{"on":true}})");
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Client client{loop, http};
+    auto library = run(loop, client.library_playlists(server.url(), ""));
+    REQUIRE(library);
+    CHECK(library->liked.id == "liked");
+    REQUIRE(library->items.size() == 1);
+    CHECK(library->items[0].title == "Hits");
+
+    auto liked = run(loop, client.liked_tracks(0, 500, server.url(), ""));
+    REQUIRE(liked);
+    CHECK(liked->tracks.size() == 1);
+
+    REQUIRE(run(loop, client.like("4uLU6hMCjMI75M1A2tKUQC", true, server.url(), "")));
+    CHECK(likes == 1);
+}

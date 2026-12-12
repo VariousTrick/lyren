@@ -738,8 +738,10 @@ namespace lyren {
                     return 4;
                 case Source::subsonic:
                     return 5;
-                case Source::local:
+                case Source::spotify:
                     return 6;
+                case Source::local:
+                    return 7;
             }
             return 7;
         };

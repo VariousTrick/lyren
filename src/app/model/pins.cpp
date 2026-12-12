@@ -15,6 +15,9 @@ namespace lyren {
 
     std::string Pins::stream_cache_key(const Track &t, const Stream &s) {
         std::string out = std::format("{}:{}:{}", key(t), s.level, s.trial ? "trial" : "full");
+        if (s.cipher == Cipher::spotify_ogg) {
+            return out;
+        }
         if (s.decrypt_key) {
             out += ':';
             out += encoding::hex({reinterpret_cast<const char *>(s.decrypt_key->data()), s.decrypt_key->size()});

@@ -32,6 +32,12 @@ namespace lyren::spotify {
         Task<Result<std::vector<LyricLine>>> lyrics(Track track) override;
         Task<Result<std::vector<Track>>> tracks(Card card) override;
         Task<Result<Track>> track_detail(std::string id) override;
+        Task<Result<AlbumInfo>> album(std::string id) override;
+        Task<Result<ArtistInfo>> artist(std::string id) override;
+        Task<Result<Batch>> artist_songs(std::string id, int offset) override;
+        Task<Result<Batch>> artist_albums(std::string id, int offset) override;
+        Task<Result<std::vector<std::pair<std::string, std::string>>>> artist_intro(std::string id) override;
+        Task<Result<PlaylistInfo>> playlist(Card card) override;
 
     private:
         Client client_;

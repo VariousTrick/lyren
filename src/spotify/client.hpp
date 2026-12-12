@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+#include "core/json.hpp"
 #include "core/loop.hpp"
 #include "core/result.hpp"
 #include "core/task.hpp"
@@ -30,6 +31,10 @@ namespace lyren::spotify {
         int next_offset = -1;
     };
 
+    struct ArtistResult {
+        ArtistInfo artist;
+    };
+
     // Minimal client for the local Spotify service. Lyren never talks to Spotify directly; this service
     // only returns track metadata and an audio URL/key pair that the player decrypts itself.
     class Client {
@@ -37,12 +42,21 @@ namespace lyren::spotify {
         Client(Loop &loop, net::Http &http);
 
         Task<Result<Health>> health(std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> logout(std::string_view service_url, std::string_view service_token);
         Task<Result<SearchResult>> search(std::string_view query, int offset, int limit, std::string_view service_url, std::string_view service_token);
         Task<Result<Track>> track(std::string_view id, std::string_view service_url, std::string_view service_token);
         Task<Result<std::vector<LyricLine>>> lyrics(std::string_view id, std::string_view service_url, std::string_view service_token);
+        Task<Result<AlbumInfo>> album(std::string_view id, std::string_view service_url, std::string_view service_token);
+        Task<Result<ArtistInfo>> artist(std::string_view id, std::string_view service_url, std::string_view service_token);
+        Task<Result<Batch>> artist_songs(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token);
+        Task<Result<Batch>> artist_albums(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token);
+        Task<Result<std::vector<std::pair<std::string, std::string>>>> artist_intro(std::string_view id, std::string_view service_url, std::string_view service_token);
+        Task<Result<PlaylistInfo>> playlist(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token);
         Task<Result<Resolved>> resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token);
 
     private:
+        Task<Result<json::Value>> get_json(std::string_view path, std::string_view service_url, std::string_view service_token);
+
         Loop &loop_;
         net::Http &http_;
     };

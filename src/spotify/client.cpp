@@ -112,6 +112,61 @@ namespace lyren::spotify {
             stream.skip = static_cast<uint32_t>(std::max(0, json::count(json::field(value, "skip"))));
             return stream;
         }
+
+        Result<Card> parse_card(const Json &value) {
+            Card card;
+            const std::string kind = json::text(value, "kind");
+            card.kind = kind == "album" ? CardKind::album : kind == "artist" ? CardKind::artist : CardKind::playlist;
+            card.source = Source::spotify;
+            card.id = json::text(value, "id");
+            card.title = json::text(value, "title");
+            card.subtitle = json::text(value, "subtitle");
+            card.cover = json::text(value, "cover");
+            card.count = json::count(json::field(value, "count"));
+            const std::string count_kind = json::text(value, "count_kind");
+            card.count_kind = count_kind == "songs"    ? Card::Count::songs
+                              : count_kind == "albums" ? Card::Count::albums
+                              : count_kind == "fans"   ? Card::Count::fans
+                                                       : Card::Count::none;
+            card.owned = json::boolean(json::field(value, "owned"));
+            card.collectable = json::boolean(json::field(value, "collectable"));
+            if (card.id.empty() || card.title.empty()) {
+                return std::unexpected("Spotify service returned incomplete card details");
+            }
+            return card;
+        }
+
+        int next_offset(const Json &value) {
+            return json::field(value, "next").is_number() ? json::count(json::field(value, "next")) : -1;
+        }
+
+        Result<Batch> parse_track_page(const Json &data) {
+            Batch batch;
+            for (const auto &item : json::array(json::field(data, "items"))) {
+                auto track = parse_track(item);
+                if (!track) {
+                    return std::unexpected(track.error());
+                }
+                batch.tracks.push_back(std::move(*track));
+            }
+            batch.total = json::count(json::field(data, "total"));
+            batch.next_offset = next_offset(data);
+            return batch;
+        }
+
+        Result<Batch> parse_card_page(const Json &data) {
+            Batch batch;
+            for (const auto &item : json::array(json::field(data, "items"))) {
+                auto card = parse_card(item);
+                if (!card) {
+                    return std::unexpected(card.error());
+                }
+                batch.cards.push_back(std::move(*card));
+            }
+            batch.total = json::count(json::field(data, "total"));
+            batch.next_offset = next_offset(data);
+            return batch;
+        }
     } // namespace
 
     Client::Client(Loop &loop, net::Http &http)
@@ -135,6 +190,142 @@ namespace lyren::spotify {
             co_return std::unexpected(service_error(value, response.status));
         }
         co_return parse_health(json::field(value, "data"));
+    }
+
+    Task<Result<Json>> Client::get_json(std::string_view path, std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        const std::string suffix = path.starts_with('/') ? std::string(path) : "/" + std::string(path);
+        auto response = co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + suffix, .headers = std::move(headers)}, net::Retry::network);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        if (response.status < 200 || response.status >= 300) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return json::field(value, "data");
+    }
+
+    Task<Result<AlbumInfo>> Client::album(std::string_view id, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/albums/{}", id), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        const auto &album = json::field(*data, "album");
+        AlbumInfo info;
+        info.artist = json::text(album, "artist");
+        for (const auto &artist : json::array(json::field(album, "artists"))) {
+            info.artist_id = json::text(artist, "id");
+            break;
+        }
+        info.date = json::text(album, "date");
+        info.company = json::text(album, "company");
+        info.about = json::text(album, "about");
+        for (const auto &item : json::array(json::field(*data, "tracks"))) {
+            auto track = parse_track(item);
+            if (!track) {
+                co_return std::unexpected(track.error());
+            }
+            info.tracks.push_back(std::move(*track));
+        }
+        co_return info;
+    }
+
+    Task<Result<ArtistInfo>> Client::artist(std::string_view id, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/artists/{}", id), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        const auto &artist = json::field(*data, "artist");
+        ArtistInfo info;
+        info.name = json::text(artist, "name");
+        info.avatar = json::text(artist, "avatar");
+        info.songs = json::count(json::field(artist, "songs"));
+        info.albums = json::count(json::field(artist, "albums"));
+        if (json::field(artist, "followed").is_boolean()) {
+            info.followed = json::boolean(json::field(artist, "followed"));
+        }
+        co_return info;
+    }
+
+    Task<Result<Batch>> Client::artist_songs(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/artists/{}/songs?offset={}&limit={}", id, offset, limit), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return parse_track_page(*data);
+    }
+
+    Task<Result<Batch>> Client::artist_albums(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/artists/{}/albums?offset={}&limit={}", id, offset, limit), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return parse_card_page(*data);
+    }
+
+    Task<Result<std::vector<std::pair<std::string, std::string>>>> Client::artist_intro(std::string_view id, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/artists/{}/intro", id), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        std::vector<std::pair<std::string, std::string>> sections;
+        for (const auto &section : json::array(json::field(*data, "sections"))) {
+            sections.emplace_back(json::text(section, "heading"), json::text(section, "text"));
+        }
+        co_return sections;
+    }
+
+    Task<Result<PlaylistInfo>> Client::playlist(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(std::format("/playlists/{}?offset={}&limit={}", id, offset, limit), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        const auto &playlist = json::field(*data, "playlist");
+        PlaylistInfo info;
+        info.title = json::text(playlist, "title");
+        info.cover = json::text(playlist, "cover");
+        info.creator = json::text(playlist, "creator");
+        info.creator_id = json::text(playlist, "creator_id");
+        info.about = json::text(playlist, "about");
+        info.play_count = static_cast<int64_t>(json::number(json::field(playlist, "play_count"), -1));
+        info.subscribed_count = static_cast<int64_t>(json::number(json::field(playlist, "subscribed_count"), -1));
+        info.count = json::count(json::field(playlist, "count"), -1);
+        if (json::field(playlist, "collected").is_boolean()) {
+            info.collected = json::boolean(json::field(playlist, "collected"));
+        }
+        info.commentable = false;
+        info.collectable = json::boolean(json::field(playlist, "collectable"));
+        auto tracks = parse_track_page(json::field(*data, "tracks"));
+        if (!tracks) {
+            co_return std::unexpected(tracks.error());
+        }
+        info.tracks = std::move(tracks->tracks);
+        if (info.count < 0) {
+            info.count = static_cast<int>(info.tracks.size());
+        }
+        co_return info;
+    }
+
+    Task<Result<void>> Client::logout(std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        auto response =
+            co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + "/logout", .body = std::string{}, .headers = std::move(headers)}, net::Retry::never);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        if (response.status < 200 || response.status >= 300) {
+            Json value;
+            static_cast<void>(glz::read_json(value, response.body));
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return Result<void>{};
     }
 
     Task<Result<SearchResult>> Client::search(std::string_view query, int offset, int limit, std::string_view service_url, std::string_view service_token) {

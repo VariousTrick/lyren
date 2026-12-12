@@ -62,6 +62,9 @@ TEST_CASE("Spotify client reports a service error") {
 
 TEST_CASE("Spotify provider saves service settings and validates the account") {
     test::Server server([](std::string_view request) {
+        if (request.starts_with("POST /logout")) {
+            return test::ok(R"({"ok":true,"data":{"logged_in":false}})");
+        }
         CHECK(request.starts_with("GET /health HTTP/1.1"));
         if (request.contains("Authorization: Bearer saved-token")) {
             return test::ok(
@@ -131,4 +134,69 @@ TEST_CASE("Spotify client parses search, track and lyrics responses") {
     REQUIRE(lyrics->size() == 2);
     CHECK(lyrics->front().time == doctest::Approx(19.863));
     CHECK(lyrics->front().text == "We're no strangers to love");
+}
+
+TEST_CASE("Spotify client parses album, artist and playlist pages") {
+    const std::string track =
+        R"({"id":"4uLU6hMCjMI75M1A2tKUQC","uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC","title":"Never Gonna Give You Up","artist":"Rick Astley","artists":[],"album":{"id":"a","name":"Whenever You Need Somebody"},"cover":"","duration_ms":213560,"explicit":false,"playable":true})";
+    test::Server server([&](std::string_view request) {
+        if (request.starts_with("GET /albums/")) {
+            return test::ok(std::format(
+                R"({{"ok":true,"data":{{"album":{{"id":"a","title":"Whenever You Need Somebody","artist":"Rick Astley","artists":[{{"id":"ar","name":"Rick Astley"}}],"cover":"","date":"1987","company":"RCA","about":"","total":1}},"tracks":[{}]}}}})",
+                track));
+        }
+        if (request.starts_with("GET /artists/") && request.find("/songs") != std::string_view::npos) {
+            return test::ok(std::format(R"({{"ok":true,"data":{{"items":[{}],"next":null,"total":1}}}})", track));
+        }
+        if (request.starts_with("GET /artists/") && request.find("/albums") != std::string_view::npos) {
+            return test::ok(
+                R"({"ok":true,"data":{"items":[{"kind":"album","id":"a","title":"Whenever You Need Somebody","subtitle":"1987","cover":"","count":0,"count_kind":"none","owned":false,"collectable":true}],"next":null,"total":1}})");
+        }
+        if (request.starts_with("GET /artists/") && request.find("/intro") != std::string_view::npos) {
+            return test::ok(R"({"ok":true,"data":{"sections":[{"heading":"About","text":"English singer."}]}})");
+        }
+        if (request.starts_with("GET /artists/")) {
+            return test::ok(R"({"ok":true,"data":{"artist":{"id":"ar","name":"Rick Astley","avatar":"","about":"","followed":false,"songs":1,"albums":1}}})");
+        }
+        if (request.starts_with("GET /playlists/")) {
+            return test::ok(std::format(
+                R"({{"ok":true,"data":{{"playlist":{{"id":"p","title":"Hits","creator":"Spotify","creator_id":"spotify","cover":"","about":"","tags":[],"play_count":-1,"subscribed_count":-1,"count":1,"collected":false,"commentable":false,"collectable":true,"owned":false}},"tracks":{{"items":[{}],"next":null,"total":1}}}}}}}})",
+                track));
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Client client{loop, http};
+    auto album = run(loop, client.album("a", server.url(), ""));
+    REQUIRE(album);
+    CHECK(album->artist == "Rick Astley");
+    CHECK(album->artist_id == "ar");
+    CHECK(album->company == "RCA");
+    REQUIRE(album->tracks.size() == 1);
+
+    auto artist = run(loop, client.artist("ar", server.url(), ""));
+    REQUIRE(artist);
+    CHECK(artist->name == "Rick Astley");
+
+    auto songs = run(loop, client.artist_songs("ar", 0, 50, server.url(), ""));
+    REQUIRE(songs);
+    CHECK(songs->tracks.size() == 1);
+
+    auto albums = run(loop, client.artist_albums("ar", 0, 50, server.url(), ""));
+    REQUIRE(albums);
+    REQUIRE(albums->cards.size() == 1);
+    CHECK(albums->cards[0].kind == CardKind::album);
+
+    auto intro = run(loop, client.artist_intro("ar", server.url(), ""));
+    REQUIRE(intro);
+    REQUIRE(intro->size() == 1);
+    CHECK(intro->front().first == "About");
+
+    auto playlist = run(loop, client.playlist("p", 0, 100, server.url(), ""));
+    REQUIRE(playlist);
+    CHECK(playlist->title == "Hits");
+    CHECK(playlist->creator == "Spotify");
+    REQUIRE(playlist->tracks.size() == 1);
 }

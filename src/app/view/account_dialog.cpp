@@ -397,7 +397,7 @@ namespace lyren {
             ui.text_box(ui.id("sp-service-url"), {x, y, w, control::medium}, sign_in.signer_url, "http://127.0.0.1:8787", "link");
             y += control::medium + 14;
 
-            ui.label({x, y, w, 18}, lyren::tr("Access token (optional)"), t.style(type::label, t.text, text::medium));
+            ui.label({x, y, w, 18}, lyren::tr("Access token (required if the service uses auth)"), t.style(type::label, t.text, text::medium));
             y += 22;
             ui.text_box(ui.id("sp-service-token"), {x, y, w, control::medium}, sign_in.signer_token, lyren::tr("Bearer token if your service requires one"));
             y += control::medium + 18;

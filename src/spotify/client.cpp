@@ -10,6 +10,7 @@
 
 #include <glaze/glaze.hpp>
 
+#include "core/encoding.hpp"
 #include "core/json.hpp"
 #include "net/fetch.hpp"
 
@@ -134,6 +135,80 @@ namespace lyren::spotify {
             co_return std::unexpected(service_error(value, response.status));
         }
         co_return parse_health(json::field(value, "data"));
+    }
+
+    Task<Result<SearchResult>> Client::search(std::string_view query, int offset, int limit, std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        const std::string url = std::format("{}/search?q={}&type=track&offset={}&limit={}", normalized_url(service_url), encoding::url_encode(query), offset, limit);
+        auto response = co_await net::fetch_retry(loop_, http_, {.url = url, .headers = std::move(headers)}, net::Retry::network);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        if (response.status < 200 || response.status >= 300) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        const auto &data = json::field(value, "data");
+        SearchResult result;
+        for (const auto &item : json::array(json::field(data, "items"))) {
+            auto track = parse_track(item);
+            if (!track) {
+                co_return std::unexpected(track.error());
+            }
+            result.tracks.push_back(std::move(*track));
+        }
+        result.total = json::count(json::field(data, "total"));
+        result.next_offset = json::field(data, "next").is_number() ? json::count(json::field(data, "next")) : -1;
+        co_return result;
+    }
+
+    Task<Result<Track>> Client::track(std::string_view id, std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        const std::string url = std::format("{}/tracks/{}", normalized_url(service_url), id);
+        auto response = co_await net::fetch_retry(loop_, http_, {.url = url, .headers = std::move(headers)}, net::Retry::network);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return parse_track(json::field(value, "data"));
+    }
+
+    Task<Result<std::vector<LyricLine>>> Client::lyrics(std::string_view id, std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        const std::string url = std::format("{}/lyrics/{}", normalized_url(service_url), id);
+        auto response = co_await net::fetch_retry(loop_, http_, {.url = url, .headers = std::move(headers)}, net::Retry::network);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        std::vector<LyricLine> lines;
+        for (const auto &line : json::array(json::field(json::field(value, "data"), "lines"))) {
+            lines.push_back({
+                .time = json::number(json::field(line, "time_ms")) / 1000.0,
+                .text = json::text(line, "text"),
+                .translation = json::text(line, "translation"),
+                .romanization = json::text(line, "romanization"),
+            });
+        }
+        co_return lines;
     }
 
     Task<Result<Resolved>> Client::resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token) {

@@ -47,7 +47,7 @@ namespace lyren::spotify {
 
     Spotify::Spotify(Loop &loop, net::Http &http)
     : client_(loop, http) {
-        capabilities.search = {false, false, false, false, false};
+        capabilities.search = {true, false, false, false, false};
         capabilities.accounts = true;
         capabilities.session_import = true;
     }
@@ -128,8 +128,19 @@ namespace lyren::spotify {
         co_return;
     }
 
-    Task<Result<Batch>> Spotify::search(std::string, SearchKind, int, int) {
-        co_return std::unexpected("Spotify search is not available yet");
+    Task<Result<Batch>> Spotify::search(std::string query, SearchKind kind, int offset, int limit) {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        if (kind != SearchKind::tracks) {
+            co_return std::unexpected("Only Spotify track search is available");
+        }
+        auto result = co_await client_.search(query, offset, limit, url, get(session_, "service_token"));
+        if (!result) {
+            co_return std::unexpected(result.error());
+        }
+        co_return Batch{.tracks = std::move(result->tracks), .total = result->total, .next_offset = result->next_offset};
     }
 
     Task<Result<Stream>> Spotify::stream(Track track, Quality quality) {
@@ -144,8 +155,12 @@ namespace lyren::spotify {
         co_return std::move(resolved->stream);
     }
 
-    Task<Result<std::vector<LyricLine>>> Spotify::lyrics(Track) {
-        co_return std::vector<LyricLine>{};
+    Task<Result<std::vector<LyricLine>>> Spotify::lyrics(Track track) {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.lyrics(track.id, url, get(session_, "service_token"));
     }
 
     Task<Result<std::vector<Track>>> Spotify::tracks(Card) {
@@ -157,11 +172,7 @@ namespace lyren::spotify {
         if (url.empty()) {
             co_return std::unexpected("Configure the Spotify service in Accounts");
         }
-        auto resolved = co_await client_.resolve(track_uri(id), 320, url, get(session_, "service_token"));
-        if (!resolved) {
-            co_return std::unexpected(resolved.error());
-        }
-        co_return std::move(resolved->track);
+        co_return co_await client_.track(id, url, get(session_, "service_token"));
     }
 
 } // namespace lyren::spotify

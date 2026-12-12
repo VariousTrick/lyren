@@ -94,3 +94,41 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
     CHECK_FALSE(provider.logged_in());
     CHECK(provider.session().empty());
 }
+
+TEST_CASE("Spotify client parses search, track and lyrics responses") {
+    test::Server server([](std::string_view request) {
+        if (request.starts_with("GET /search?")) {
+            return test::ok(
+                R"({"ok":true,"data":{"items":[{"id":"4uLU6hMCjMI75M1A2tKUQC","uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC","title":"Never Gonna Give You Up","artist":"Rick Astley","artists":[],"album":{"id":"a","name":"Whenever You Need Somebody"},"cover":"","duration_ms":213560,"explicit":false,"playable":true}],"next":1,"total":1}})");
+        }
+        if (request.starts_with("GET /tracks/")) {
+            return test::ok(
+                R"({"ok":true,"data":{"id":"4uLU6hMCjMI75M1A2tKUQC","uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC","title":"Never Gonna Give You Up","artist":"Rick Astley","artists":[],"album":{"id":"a","name":"Whenever You Need Somebody"},"cover":"","duration_ms":213560,"explicit":false,"playable":true}})");
+        }
+        if (request.starts_with("GET /lyrics/")) {
+            return test::ok(
+                R"({"ok":true,"data":{"synced":true,"lines":[{"time_ms":19863,"text":"We're no strangers to love"},{"time_ms":23822,"text":"You know the rules and so do I"}]}})");
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Client client{loop, http};
+    auto search = run(loop, client.search("Never Gonna Give You Up", 0, 1, server.url(), ""));
+    REQUIRE(search);
+    REQUIRE(search->tracks.size() == 1);
+    CHECK(search->tracks[0].title == "Never Gonna Give You Up");
+    CHECK(search->total == 1);
+    CHECK(search->next_offset == 1);
+
+    auto track = run(loop, client.track("4uLU6hMCjMI75M1A2tKUQC", server.url(), ""));
+    REQUIRE(track);
+    CHECK(track->album == "Whenever You Need Somebody");
+
+    auto lyrics = run(loop, client.lyrics("4uLU6hMCjMI75M1A2tKUQC", server.url(), ""));
+    REQUIRE(lyrics);
+    REQUIRE(lyrics->size() == 2);
+    CHECK(lyrics->front().time == doctest::Approx(19.863));
+    CHECK(lyrics->front().text == "We're no strangers to love");
+}

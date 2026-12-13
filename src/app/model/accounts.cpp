@@ -149,7 +149,8 @@ namespace lyren {
     }
 
     Task<void> Accounts::initialize(Source source) {
-        auto r = co_await env_.provider(source).initialize();
+        auto &provider = env_.provider(source);
+        auto r = co_await provider.initialize();
         if (!r) {
             env_.notify(std::format("{}: {}", lyren::tr(platform(source).name), r.error()), "user", true);
         }
@@ -158,16 +159,26 @@ namespace lyren {
             browser_.ensure();
             browser_.warm(source);
         }
-        if (env_.signed_in(source)) {
-            if (!active) {
-                // Give the active platform's initial views and visible covers the network first.
-                co_await lyren::sleep{env_.loop, 300ms};
-                if (!env_.signed_in(source)) {
-                    co_return;
-                }
-            }
-            co_await library_.load(source, source == browser_.active());
+        if (!env_.signed_in(source)) {
+            co_return;
         }
+        if (!active) {
+            if (provider.on_demand) {
+                if (auto account = co_await provider.account()) {
+                    library_.set_account(source, std::move(*account));
+                }
+                co_return;
+            }
+            // Give the active platform's initial views and visible covers the network first.
+            co_await lyren::sleep{env_.loop, 300ms};
+            if (!env_.signed_in(source)) {
+                co_return;
+            }
+        } else if (provider.on_demand) {
+            // Browser::ensure() starts the on-demand library load for the active source.
+            co_return;
+        }
+        co_await library_.load(source, source == browser_.active());
     }
 
     std::string Accounts::snapshot() {
@@ -373,6 +384,10 @@ namespace lyren {
             sign_in_.settings = compose_settings();
             spawn(check(*sign_in_.source));
         }
+    }
+
+    void Accounts::refresh(Source source) {
+        start_initialize(source);
     }
 
     void Accounts::sign_out(Source source) {

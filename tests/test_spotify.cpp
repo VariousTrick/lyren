@@ -166,6 +166,9 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
     const std::string settings = std::format(R"({{"service_url":"{}","service_token":"saved-token"}})", server.url());
     REQUIRE(run(loop, provider.import_session(settings)));
     CHECK(provider.logged_in());
+    CHECK(provider.available());
+    CHECK_FALSE(provider.automatic());
+    CHECK(provider.on_demand);
     CHECK(provider.session().at("service_url") == server.url());
     CHECK(provider.session().at("service_token") == "saved-token");
     CHECK(provider.capabilities.search[0]);
@@ -190,7 +193,31 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
     };
     REQUIRE(run(loop, logout()));
     CHECK_FALSE(provider.logged_in());
+    CHECK_FALSE(provider.available());
     CHECK(provider.session().empty());
+}
+
+TEST_CASE("Spotify stays hidden when the service has no signed-in account") {
+    test::Server server([](std::string_view request) {
+        if (request.starts_with("GET /health")) {
+            return test::ok(R"({"ok":true,"data":{"service":"spotify-local","version":"0.1.0","logged_in":false,"device_name":"spotify-local"}})");
+        }
+        if (request.starts_with("GET /capabilities")) {
+            return test::ok(
+                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"collect":true,"follow":true,"recommendations":true}})");
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Spotify provider{loop, http};
+    const std::string settings = std::format(R"({{"service_url":"{}","service_token":""}})", server.url());
+    REQUIRE(run(loop, provider.import_session(settings)));
+    CHECK_FALSE(provider.logged_in());
+    CHECK_FALSE(provider.available());
+    CHECK_FALSE(provider.capabilities.search[0]);
+    CHECK_FALSE(provider.capabilities.library);
 }
 
 TEST_CASE("Spotify client parses search, track and lyrics responses") {

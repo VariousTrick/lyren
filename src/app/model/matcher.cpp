@@ -675,7 +675,7 @@ namespace lyren {
             if (entry.source == target.source && entry.instance == target.instance) {
                 continue;
             }
-            if (!entry.provider->capabilities.supports_search(SearchKind::tracks)) {
+            if (!entry.provider->automatic() || !entry.provider->capabilities.supports_search(SearchKind::tracks)) {
                 continue;
             }
             order.push_back({entry.source, entry.instance});
@@ -753,7 +753,7 @@ namespace lyren {
             if (entry.source == target.source && entry.instance == target.instance) {
                 continue;
             }
-            if (!entry.provider->capabilities.supports_search(SearchKind::tracks)) {
+            if (!entry.provider->automatic() || !entry.provider->capabilities.supports_search(SearchKind::tracks)) {
                 continue;
             }
             order.push_back({entry.source, entry.instance});

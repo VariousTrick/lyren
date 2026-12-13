@@ -26,6 +26,12 @@ namespace lyren::spotify {
         bool logged_in() const override {
             return logged_in_;
         }
+        bool available() const override {
+            return !checked_ || logged_in_;
+        }
+        bool automatic() const override {
+            return false;
+        }
         Task<Result<Account>> account() override;
         Task<void> logout() override;
 
@@ -54,6 +60,7 @@ namespace lyren::spotify {
     private:
         void apply_capabilities(const ServiceCapabilities &caps);
         void reset_capabilities();
+        void hide_capabilities();
         Task<Result<std::vector<Card>>> daily_playlists();
         Task<Result<Home>> load_home();
 
@@ -61,6 +68,7 @@ namespace lyren::spotify {
         StringMap<std::string> session_;
         std::move_only_function<void()> on_session_;
         bool logged_in_ = false;
+        bool checked_ = false;
         bool recommendations_ = false;
         std::optional<Home> home_;
         std::chrono::steady_clock::time_point home_at_{};

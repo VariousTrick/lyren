@@ -28,6 +28,7 @@ namespace lyren {
         scroll_feedback_ = false;
         clear_qr();
         accounts_.cancel();
+        accounts_.refresh(Source::spotify);
         ui.open_modal(460, std::min(540.f, ui.height - 40), [this](ui::Ui &u, Rect r) {
             body(u, r);
         });
@@ -123,7 +124,7 @@ namespace lyren {
             p.text(face.right() + 14, b1, lyren::tr(entry.name), t.style(type::lead, t.text, text::medium), text_w);
             const std::string_view status =
                 account       ? std::string_view(account->name)
-                : in          ? lyren::tr("Loading account")
+                : in          ? lyren::tr("Signed in")
                 : signer_only ? (entry.source == Source::spotify ? lyren::tr("Spotify service connected, not signed in") : lyren::tr("Signing service connected, not signed in"))
                 : caps.session_import ? (entry.source == Source::spotify ? lyren::tr("Spotify service not connected") : lyren::tr("Not signed in, anonymous playback ready"))
                                       : lyren::tr("Not signed in");

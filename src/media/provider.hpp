@@ -91,6 +91,19 @@ namespace lyren {
 
         Features features;
         Capabilities capabilities;
+        // Load the account's library only when the source becomes active, not in the background.
+        bool on_demand = false;
+
+        // A source that is not usable right now (for example Spotify without a signed-in service) is hidden
+        // from source pickers and search.
+        virtual bool available() const {
+            return true;
+        }
+        // Whether the source may be used implicitly for cross-platform fallback and lyrics. An explicit pick
+        // in search or a transfer dialog still works.
+        virtual bool automatic() const {
+            return true;
+        }
         std::string_view radio_title = "Personal FM";
         std::array<std::vector<Category>, 2> release_categories; // songs, albums
         bool reload_after_edit = false;                          // server-assigned playlist metadata and order need a readback

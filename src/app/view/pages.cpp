@@ -2257,7 +2257,7 @@ namespace lyren {
         std::inplace_vector<const SourceEntry *, 16> searchable;
         int active_src_idx = 0;
         for (const auto &entry : entries) {
-            if (std::ranges::any_of(entry.provider->capabilities.search, std::identity{})) {
+            if (entry.provider->available() && std::ranges::any_of(entry.provider->capabilities.search, std::identity{})) {
                 if (entry.source == sk.source && entry.instance == sk.instance) {
                     active_src_idx = static_cast<int>(searchable.size());
                 }

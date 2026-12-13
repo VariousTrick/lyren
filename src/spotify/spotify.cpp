@@ -47,9 +47,10 @@ namespace lyren::spotify {
 
     Spotify::Spotify(Loop &loop, net::Http &http)
     : client_(loop, http) {
-        capabilities.search = {true, false, false, false, false};
+        capabilities.search = {};
         capabilities.accounts = true;
         capabilities.session_import = true;
+        on_demand = true;
     }
 
     void Spotify::apply_capabilities(const ServiceCapabilities &caps) {
@@ -83,21 +84,37 @@ namespace lyren::spotify {
         home_.reset();
     }
 
+    void Spotify::hide_capabilities() {
+        capabilities.search = {};
+        capabilities.library = false;
+        capabilities.likes = false;
+        capabilities.artist_intro = false;
+        capabilities.collect_albums = capabilities.collect_playlists = capabilities.follow_artists = false;
+        recommendations_ = false;
+        features.daily.playlists = {};
+        home_.reset();
+    }
+
     Task<Result<void>> Spotify::initialize() {
         const auto &url = get(session_, "service_url");
+        checked_ = true;
         if (url.empty()) {
-            reset_capabilities();
+            hide_capabilities();
             co_return Result<void>{};
         }
         auto health = co_await client_.health(url, get(session_, "service_token"));
         if (!health) {
             logged_in_ = false;
-            reset_capabilities();
+            hide_capabilities();
             co_return Result<void>{};
         }
         logged_in_ = health->logged_in;
         account_name_ = health->name;
         account_avatar_ = health->avatar;
+        if (!logged_in_) {
+            hide_capabilities();
+            co_return Result<void>{};
+        }
         auto caps = co_await client_.capabilities(url, get(session_, "service_token"));
         if (caps) {
             apply_capabilities(*caps);
@@ -117,15 +134,20 @@ namespace lyren::spotify {
         if (!health) {
             co_return std::unexpected(health.error());
         }
+        checked_ = true;
         session_ = std::move(*settings);
         logged_in_ = health->logged_in;
         account_name_ = health->name;
         account_avatar_ = health->avatar;
-        auto caps = co_await client_.capabilities(get(session_, "service_url"), get(session_, "service_token"));
-        if (caps) {
-            apply_capabilities(*caps);
+        if (!logged_in_) {
+            hide_capabilities();
         } else {
-            reset_capabilities();
+            auto caps = co_await client_.capabilities(get(session_, "service_url"), get(session_, "service_token"));
+            if (caps) {
+                apply_capabilities(*caps);
+            } else {
+                reset_capabilities();
+            }
         }
         if (on_session_) {
             on_session_();
@@ -172,9 +194,10 @@ namespace lyren::spotify {
         }
         session_.clear();
         logged_in_ = false;
+        checked_ = true;
         account_name_.clear();
         account_avatar_.clear();
-        reset_capabilities();
+        hide_capabilities();
         if (on_session_) {
             on_session_();
         }

@@ -25,12 +25,6 @@ namespace lyren::spotify {
         Stream stream;
     };
 
-    struct SearchResult {
-        std::vector<Track> tracks;
-        int total = 0;
-        int next_offset = -1;
-    };
-
     struct ArtistResult {
         ArtistInfo artist;
     };
@@ -48,7 +42,7 @@ namespace lyren::spotify {
 
         Task<Result<Health>> health(std::string_view service_url, std::string_view service_token);
         Task<Result<void>> logout(std::string_view service_url, std::string_view service_token);
-        Task<Result<SearchResult>> search(std::string_view query, int offset, int limit, std::string_view service_url, std::string_view service_token);
+        Task<Result<Batch>> search(std::string_view query, SearchKind kind, int offset, int limit, std::string_view service_url, std::string_view service_token);
         Task<Result<Track>> track(std::string_view id, std::string_view service_url, std::string_view service_token);
         Task<Result<std::vector<LyricLine>>> lyrics(std::string_view id, std::string_view service_url, std::string_view service_token);
         Task<Result<AlbumInfo>> album(std::string_view id, std::string_view service_url, std::string_view service_token);

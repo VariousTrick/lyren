@@ -100,6 +100,10 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
 
 TEST_CASE("Spotify client parses search, track and lyrics responses") {
     test::Server server([](std::string_view request) {
+        if (request.starts_with("GET /search?") && request.contains("type=album")) {
+            return test::ok(
+                R"({"ok":true,"data":{"items":[{"kind":"album","id":"a","title":"Discovery","subtitle":"2001","cover":"","count":0,"count_kind":"none","owned":false,"collectable":true}],"next":null,"total":1}})");
+        }
         if (request.starts_with("GET /search?")) {
             return test::ok(
                 R"({"ok":true,"data":{"items":[{"id":"4uLU6hMCjMI75M1A2tKUQC","uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC","title":"Never Gonna Give You Up","artist":"Rick Astley","artists":[],"album":{"id":"a","name":"Whenever You Need Somebody"},"cover":"","duration_ms":213560,"explicit":false,"playable":true}],"next":1,"total":1}})");
@@ -118,12 +122,18 @@ TEST_CASE("Spotify client parses search, track and lyrics responses") {
     Loop loop;
     net::Http http;
     spotify::Client client{loop, http};
-    auto search = run(loop, client.search("Never Gonna Give You Up", 0, 1, server.url(), ""));
+    auto search = run(loop, client.search("Never Gonna Give You Up", SearchKind::tracks, 0, 1, server.url(), ""));
     REQUIRE(search);
     REQUIRE(search->tracks.size() == 1);
     CHECK(search->tracks[0].title == "Never Gonna Give You Up");
     CHECK(search->total == 1);
     CHECK(search->next_offset == 1);
+
+    auto albums = run(loop, client.search("Daft Punk", SearchKind::albums, 0, 1, server.url(), ""));
+    REQUIRE(albums);
+    REQUIRE(albums->cards.size() == 1);
+    CHECK(albums->cards[0].kind == CardKind::album);
+    CHECK(albums->cards[0].title == "Discovery");
 
     auto track = run(loop, client.track("4uLU6hMCjMI75M1A2tKUQC", server.url(), ""));
     REQUIRE(track);

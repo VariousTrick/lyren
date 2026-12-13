@@ -375,9 +375,17 @@ namespace lyren::spotify {
         co_return Result<void>{};
     }
 
-    Task<Result<SearchResult>> Client::search(std::string_view query, int offset, int limit, std::string_view service_url, std::string_view service_token) {
+    Task<Result<Batch>> Client::search(std::string_view query, SearchKind kind, int offset, int limit, std::string_view service_url, std::string_view service_token) {
+        const std::string type = kind == SearchKind::tracks      ? "track"
+                                 : kind == SearchKind::albums    ? "album"
+                                 : kind == SearchKind::artists   ? "artist"
+                                 : kind == SearchKind::playlists ? "playlist"
+                                                                 : "";
+        if (type.empty()) {
+            co_return std::unexpected("Spotify does not support user search");
+        }
         auto headers = auth_headers(service_token);
-        const std::string url = std::format("{}/search?q={}&type=track&offset={}&limit={}", normalized_url(service_url), encoding::url_encode(query), offset, limit);
+        const std::string url = std::format("{}/search?q={}&type={}&offset={}&limit={}", normalized_url(service_url), encoding::url_encode(query), type, offset, limit);
         auto response = co_await net::fetch_retry(loop_, http_, {.url = url, .headers = std::move(headers)}, net::Retry::network);
         if (!response.error.empty()) {
             co_return std::unexpected("Spotify service is not running; start it and try again");
@@ -393,17 +401,7 @@ namespace lyren::spotify {
             co_return std::unexpected(service_error(value, response.status));
         }
         const auto &data = json::field(value, "data");
-        SearchResult result;
-        for (const auto &item : json::array(json::field(data, "items"))) {
-            auto track = parse_track(item);
-            if (!track) {
-                co_return std::unexpected(track.error());
-            }
-            result.tracks.push_back(std::move(*track));
-        }
-        result.total = json::count(json::field(data, "total"));
-        result.next_offset = json::field(data, "next").is_number() ? json::count(json::field(data, "next")) : -1;
-        co_return result;
+        co_return kind == SearchKind::tracks ? parse_track_page(data) : parse_card_page(data);
     }
 
     Task<Result<Track>> Client::track(std::string_view id, std::string_view service_url, std::string_view service_token) {

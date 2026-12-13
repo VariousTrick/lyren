@@ -47,7 +47,7 @@ namespace lyren::spotify {
 
     Spotify::Spotify(Loop &loop, net::Http &http)
     : client_(loop, http) {
-        capabilities.search = {true, false, false, false, false};
+        capabilities.search = {true, true, true, true, false};
         capabilities.accounts = true;
         capabilities.session_import = true;
         capabilities.artist_intro = true;
@@ -142,14 +142,7 @@ namespace lyren::spotify {
         if (url.empty()) {
             co_return std::unexpected("Configure the Spotify service in Accounts");
         }
-        if (kind != SearchKind::tracks) {
-            co_return std::unexpected("Only Spotify track search is available");
-        }
-        auto result = co_await client_.search(query, offset, limit, url, get(session_, "service_token"));
-        if (!result) {
-            co_return std::unexpected(result.error());
-        }
-        co_return Batch{.tracks = std::move(result->tracks), .total = result->total, .next_offset = result->next_offset};
+        co_return co_await client_.search(query, kind, offset, limit, url, get(session_, "service_token"));
     }
 
     Task<Result<Stream>> Spotify::stream(Track track, Quality quality) {

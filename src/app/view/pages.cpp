@@ -2521,6 +2521,9 @@ namespace lyren {
 
         std::inplace_vector<ActionSpec, 6> actions;
         auto add_pin = [&](std::string_view id, const Card &card_ref) {
+            if (!provider(card_ref).capabilities.offline) {
+                return;
+            }
             const bool pinned = pins_.is_list_pinned(card_ref);
             actions.push_back({id, pinned ? "pin-off" : "pin", lyren::tr(pinned ? "Remove offline cache" : "Cache offline"),
                                [this, card = card_ref, list](Rect) {

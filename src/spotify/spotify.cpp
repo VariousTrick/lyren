@@ -50,6 +50,7 @@ namespace lyren::spotify {
         capabilities.search = {};
         capabilities.accounts = true;
         capabilities.session_import = true;
+        capabilities.offline = false;
         on_demand = true;
     }
 
@@ -82,6 +83,7 @@ namespace lyren::spotify {
         capabilities.artist_intro = false;
         capabilities.collect_albums = capabilities.collect_playlists = capabilities.follow_artists = false;
         capabilities.playlist_edit = capabilities.playlist_order = capabilities.private_playlists = false;
+        capabilities.offline = false;
         capabilities.session_import = true;
         recommendations_ = false;
         features.daily.playlists = {};
@@ -95,6 +97,7 @@ namespace lyren::spotify {
         capabilities.artist_intro = false;
         capabilities.collect_albums = capabilities.collect_playlists = capabilities.follow_artists = false;
         capabilities.playlist_edit = capabilities.playlist_order = capabilities.private_playlists = false;
+        capabilities.offline = false;
         recommendations_ = false;
         features.daily.playlists = {};
         home_.reset();

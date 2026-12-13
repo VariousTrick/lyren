@@ -649,6 +649,7 @@
   "Remove offline cache": "移除离线缓存",
   "Cached for offline playback": "已缓存到本地",
   "Removed offline cache": "已移除离线缓存",
+  "{} does not support offline playback": "{} 不支持离线播放",
   "Caching...": "缓存中…",
   "No offline songs yet": "暂无离线歌曲",
   "Cache songs or playlists to keep them available offline": "缓存歌曲或歌单后将保留在本地, 离线也可播放",

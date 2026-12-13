@@ -29,6 +29,7 @@ namespace lyren {
         bool library = false, likes = false;
         bool playlist_edit = false, playlist_order = false, private_playlists = false;
         bool collect_playlists = false, collect_albums = false, follow_artists = false;
+        bool offline = true;            // can cache tracks for offline playback
         std::array<bool, 4> comments{}; // song, album, playlist, post
         bool comment_sort = false, comment_replies = false, comment_likes = false, comment_post = false, comment_delete = false;
         bool accounts = true; // false for accountless sources such as a local music library

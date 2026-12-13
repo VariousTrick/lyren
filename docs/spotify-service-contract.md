@@ -277,8 +277,8 @@ Authorization: Bearer <service_token>
 - `key_hex`：32 位小写十六进制，16 字节 AES key。
 - `format`：`OGG_VORBIS_96|160|320`、`MP3_96|160|256|320`。
 - `skip`：Ogg 为 `167`，MP3 为 `0`。
-- `expires_at`：URL 过期时间，Unix 秒。
-- Lyren 自己拉取 CDN、AES-128-CTR 解密、Vorbis/MP3 解码。
+- `expires_at`：可选，URL 过期时间，Unix 秒。
+- Lyren 自己拉取 CDN、AES-128-CTR 解密、Vorbis/MP3 解码；URL 过期返回 403 时会重新解析。
 
 ## 4. 端点
 
@@ -529,11 +529,15 @@ GET /search?q=<query>&type=track|album|artist|playlist&offset=0&limit=20
 
 #### `GET /artists/{id}/songs?offset=&limit=`
 
-返回 `Track` 分页。
+返回 Spotify 官方 Popular 热门歌曲，通常 10 首左右；`next` 为 `null`，`offset` / `limit` 可以忽略。这不是完整 discography。
 
 #### `GET /artists/{id}/albums?offset=&limit=`
 
-返回 `Card` 分页，`kind=album`。
+返回 `Card` 分页，`kind=album`。参考服务按 release group 分页：
+
+- `total` 是 release group 数
+- `next` 是下一组 release group 的 `offset`
+- 每组可以展开为多张专辑/单曲卡片
 
 #### `GET /artists/{id}/intro`
 
@@ -586,15 +590,33 @@ GET /search?q=<query>&type=track|album|artist|playlist&offset=0&limit=20
 ### 4.6 资料库
 
 ```http
-GET /library/playlists?offset=&limit=
-GET /library/albums?offset=&limit=
+GET /library/playlists
 GET /library/liked?offset=&limit=
-GET /library/collected/playlists?offset=&limit=
-GET /library/collected/albums?offset=&limit=
-GET /library/followed-artists?offset=&limit=
+GET /library/collected/playlists
+GET /library/collected/albums
+GET /library/followed-artists
 ```
 
-返回 `Card` 或 `Track` 分页。
+返回 `Card` 或 `Track` 分页。参考服务的具体形态：
+
+- `GET /library/playlists` 返回 `liked` 和 `items`：
+  ```json
+  {
+    "ok": true,
+    "data": {
+      "liked": { "kind": "playlist", "id": "liked", "title": "Liked Songs", "count_kind": "songs" },
+      "items": []
+    }
+  }
+  ```
+- `GET /library/liked` 返回 `Track` 分页：`{items, next, total}`
+- 其余资料库端点返回 `Card` 列表：`{items: []}`
+
+分页约定：
+
+- `/library/liked` 支持 `offset` / `limit`，返回 `items`、`next`、`total`
+- `/library/playlists`、`/library/collected/playlists`、`/library/collected/albums`、`/library/followed-artists` 参考服务返回单页，最多 100 条；`offset` / `limit` 可以忽略
+- 客户端不应依赖超出单页上限的数据；需要完整目录时应重新读取或由服务扩展分页
 
 ### 4.7 歌词
 
@@ -669,6 +691,8 @@ POST /resolve
 ```
 
 `track` 用于 `--open` 和直接播放时构造 Lyren `Track`。
+
+`stream.expires_at` 是可选字段；服务不返回时，Lyren 会在 CDN 返回 403 时重新调用 `/resolve`。
 
 ### 4.9 写操作
 

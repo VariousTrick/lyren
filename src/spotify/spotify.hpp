@@ -29,6 +29,9 @@ namespace lyren::spotify {
         bool available() const override {
             return !checked_ || logged_in_;
         }
+        bool service_online() const override {
+            return service_ok_;
+        }
         bool automatic() const override {
             return false;
         }
@@ -74,7 +77,9 @@ namespace lyren::spotify {
         std::move_only_function<void()> on_session_;
         bool logged_in_ = false;
         bool checked_ = false;
+        bool service_ok_ = false;
         bool recommendations_ = false;
+        bool lyrics_ = false;
         std::optional<Home> home_;
         std::chrono::steady_clock::time_point home_at_{};
         std::string account_name_, account_avatar_;

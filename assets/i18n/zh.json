@@ -493,6 +493,7 @@
   "Service URL": "服务地址",
   "Spotify account": "Spotify 账号",
   "Spotify service connected, not signed in": "Spotify 服务已连接, 尚未登录",
+  "Spotify service is not running": "Spotify 服务未运行",
   "Spotify service not connected": "Spotify 服务未连接",
   "Spotify playback needs a local service that implements the Lyren Spotify service contract. Start it, sign in there, then paste its address and optional token.": "Spotify 播放需要一个实现 Lyren Spotify 服务契约的本地服务. 请先启动并登录该服务, 再填写服务地址与可选令牌.",
   "Bearer token if your service requires one": "如服务启用了鉴权请填写 Bearer Token",

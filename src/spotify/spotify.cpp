@@ -5,6 +5,7 @@
 #include <glaze/glaze.hpp>
 
 #include "core/json.hpp"
+#include "core/log.hpp"
 
 namespace lyren::spotify {
 
@@ -41,6 +42,22 @@ namespace lyren::spotify {
             if (url.find(' ') != std::string::npos) {
                 return std::unexpected("Spotify service URL must not contain spaces");
             }
+            const std::string_view view(url);
+            auto authority = view.substr(view.find("://") + 3);
+            authority = authority.substr(0, authority.find_first_of("/?#"));
+            if (authority.contains('@')) {
+                return std::unexpected("Spotify service URL must use a loopback address");
+            }
+            auto host = authority;
+            if (host.starts_with("[")) {
+                const auto close = host.find(']');
+                host = host.substr(0, close == std::string_view::npos ? host.size() : close + 1);
+            } else {
+                host = host.substr(0, host.find(':'));
+            }
+            if (host != "127.0.0.1" && host != "localhost" && host != "[::1]") {
+                return std::unexpected("Spotify service URL must use a loopback address");
+            }
             return settings;
         }
     } // namespace
@@ -66,6 +83,7 @@ namespace lyren::spotify {
         capabilities.playlist_order = caps.playlist_order;
         capabilities.private_playlists = caps.private_playlists;
         recommendations_ = caps.recommendations;
+        lyrics_ = caps.lyrics;
         if (recommendations_) {
             features.daily.playlists = [this]() {
                 return daily_playlists();
@@ -86,6 +104,7 @@ namespace lyren::spotify {
         capabilities.offline = false;
         capabilities.session_import = true;
         recommendations_ = false;
+        lyrics_ = false;
         features.daily.playlists = {};
         home_.reset();
     }
@@ -99,6 +118,7 @@ namespace lyren::spotify {
         capabilities.playlist_edit = capabilities.playlist_order = capabilities.private_playlists = false;
         capabilities.offline = false;
         recommendations_ = false;
+        lyrics_ = false;
         features.daily.playlists = {};
         home_.reset();
     }
@@ -107,15 +127,18 @@ namespace lyren::spotify {
         const auto &url = get(session_, "service_url");
         checked_ = true;
         if (url.empty()) {
+            service_ok_ = false;
             hide_capabilities();
             co_return Result<void>{};
         }
         auto health = co_await client_.health(url, get(session_, "service_token"));
         if (!health) {
             logged_in_ = false;
+            service_ok_ = false;
             hide_capabilities();
             co_return Result<void>{};
         }
+        service_ok_ = true;
         logged_in_ = health->logged_in;
         account_name_ = health->name;
         account_avatar_ = health->avatar;
@@ -140,8 +163,10 @@ namespace lyren::spotify {
         const auto &url = get(*settings, "service_url");
         auto health = co_await client_.health(url, get(*settings, "service_token"));
         if (!health) {
+            service_ok_ = false;
             co_return std::unexpected(health.error());
         }
+        service_ok_ = true;
         checked_ = true;
         session_ = std::move(*settings);
         logged_in_ = health->logged_in;
@@ -198,7 +223,13 @@ namespace lyren::spotify {
         const std::string url = get(session_, "service_url");
         const std::string token = get(session_, "service_token");
         if (!url.empty()) {
-            (void)co_await client_.logout(url, token);
+            auto result = co_await client_.logout(url, token);
+            if (!result) {
+                service_ok_ = false;
+                log::warn("Spotify logout failed: {}", result.error());
+            } else {
+                service_ok_ = true;
+            }
         }
         session_.clear();
         logged_in_ = false;
@@ -233,6 +264,9 @@ namespace lyren::spotify {
     }
 
     Task<Result<std::vector<LyricLine>>> Spotify::lyrics(Track track) {
+        if (!lyrics_) {
+            co_return std::vector<LyricLine>{};
+        }
         const auto &url = get(session_, "service_url");
         if (url.empty()) {
             co_return std::unexpected("Configure the Spotify service in Accounts");
@@ -260,17 +294,41 @@ namespace lyren::spotify {
             co_return std::move(songs->tracks);
         }
         if (card.id == "liked") {
-            auto liked = co_await client_.liked_tracks(0, 500, url, get(session_, "service_token"));
-            if (!liked) {
-                co_return std::unexpected(liked.error());
+            std::vector<Track> tracks;
+            for (int offset = 0;;) {
+                auto page = co_await client_.liked_tracks(offset, 500, url, get(session_, "service_token"));
+                if (!page) {
+                    co_return std::unexpected(page.error());
+                }
+                const int next = page->next_offset;
+                const bool empty = page->tracks.empty();
+                for (auto &track : page->tracks) {
+                    tracks.push_back(std::move(track));
+                }
+                if (empty || next < 0 || next <= offset) {
+                    break;
+                }
+                offset = next;
             }
-            co_return std::move(liked->tracks);
+            co_return tracks;
         }
-        auto playlist = co_await client_.playlist(card.id, 0, 100, url, get(session_, "service_token"));
-        if (!playlist) {
-            co_return std::unexpected(playlist.error());
+        std::vector<Track> tracks;
+        for (int offset = 0;;) {
+            auto page = co_await client_.playlist(card.id, offset, 100, url, get(session_, "service_token"));
+            if (!page) {
+                co_return std::unexpected(page.error());
+            }
+            const int next = page->next_offset;
+            const bool empty = page->tracks.empty();
+            for (auto &track : page->tracks) {
+                tracks.push_back(std::move(track));
+            }
+            if (empty || next < 0 || next <= offset) {
+                break;
+            }
+            offset = next;
         }
-        co_return std::move(playlist->tracks);
+        co_return tracks;
     }
 
     Task<Result<Track>> Spotify::track_detail(std::string id) {
@@ -327,19 +385,61 @@ namespace lyren::spotify {
             co_return std::unexpected("Configure the Spotify service in Accounts");
         }
         if (card.id == "liked") {
-            auto liked = co_await client_.liked_tracks(0, 500, url, get(session_, "service_token"));
-            if (!liked) {
-                co_return std::unexpected(liked.error());
-            }
             PlaylistInfo info;
             info.title = "Liked Songs";
-            info.count = liked->total;
             info.commentable = false;
             info.collectable = false;
-            info.tracks = std::move(liked->tracks);
+            for (int offset = 0;;) {
+                auto page = co_await client_.liked_tracks(offset, 500, url, get(session_, "service_token"));
+                if (!page) {
+                    co_return std::unexpected(page.error());
+                }
+                const int next = page->next_offset;
+                const bool empty = page->tracks.empty();
+                if (info.count < 0) {
+                    info.count = page->total;
+                }
+                for (auto &track : page->tracks) {
+                    info.tracks.push_back(std::move(track));
+                }
+                if (empty || next < 0 || next <= offset) {
+                    break;
+                }
+                offset = next;
+            }
+            if (info.count <= 0 && !info.tracks.empty()) {
+                info.count = static_cast<int>(info.tracks.size());
+            }
+            info.next_offset = -1;
             co_return info;
         }
-        co_return co_await client_.playlist(card.id, 0, 100, url, get(session_, "service_token"));
+        PlaylistInfo info;
+        bool first = true;
+        for (int offset = 0;;) {
+            auto page = co_await client_.playlist(card.id, offset, 100, url, get(session_, "service_token"));
+            if (!page) {
+                co_return std::unexpected(page.error());
+            }
+            const int next = page->next_offset;
+            const bool empty = page->tracks.empty();
+            if (first) {
+                info = std::move(*page);
+                first = false;
+            } else {
+                for (auto &track : page->tracks) {
+                    info.tracks.push_back(std::move(track));
+                }
+            }
+            if (empty || next < 0 || next <= offset) {
+                break;
+            }
+            offset = next;
+        }
+        if (info.count <= 0 && !info.tracks.empty()) {
+            info.count = static_cast<int>(info.tracks.size());
+        }
+        info.next_offset = -1;
+        co_return info;
     }
 
     Task<Result<Home>> Spotify::load_home() {

@@ -160,6 +160,9 @@ namespace lyren {
             browser_.warm(source);
         }
         if (!env_.signed_in(source)) {
+            if (source == Source::spotify && library_.shelf(source).account) {
+                library_.reset(source);
+            }
             co_return;
         }
         if (!active) {
@@ -257,9 +260,9 @@ namespace lyren {
             return false;
         }
         const auto &session = env_.provider(source).session();
-        const auto service = session.find("service_url");
-        if (service != session.end() && !service->second.empty()) {
-            return true;
+        if (source == Source::spotify) {
+            const auto it = session.find("service_url");
+            return it != session.end() && !it->second.empty();
         }
         const auto it = session.find("signer_url");
         return it != session.end() && !it->second.empty();
@@ -283,8 +286,8 @@ namespace lyren {
             return std::string(v.empty() ? get(map, b) : v);
         };
         if (sign_in_.source == Source::spotify) {
-            sign_in_.signer_url = first_val("service_url", "signer_url");
-            sign_in_.signer_token = first_val("service_token", "signer_token");
+            sign_in_.signer_url = std::string(get(map, "service_url"));
+            sign_in_.signer_token = std::string(get(map, "service_token"));
             sign_in_.error.clear();
             sign_in_.check.reset();
             sign_in_.settings = compose_settings();

@@ -304,6 +304,7 @@ namespace lyren::spotify {
         caps.playlist_order = json::boolean(json::field(*data, "playlist_order"));
         caps.private_playlists = json::boolean(json::field(*data, "private_playlists"));
         caps.recommendations = json::boolean(json::field(*data, "recommendations"));
+        caps.lyrics = json::boolean(json::field(*data, "lyrics"));
         co_return caps;
     }
 
@@ -524,6 +525,7 @@ namespace lyren::spotify {
             co_return std::unexpected(tracks.error());
         }
         info.tracks = std::move(tracks->tracks);
+        info.next_offset = tracks->next_offset;
         if (info.count < 0) {
             info.count = static_cast<int>(info.tracks.size());
         }
@@ -540,6 +542,16 @@ namespace lyren::spotify {
         if (response.status < 200 || response.status >= 300) {
             Json value;
             static_cast<void>(glz::read_json(value, response.body));
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        if (response.body.empty()) {
+            co_return Result<void>{};
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
             co_return std::unexpected(service_error(value, response.status));
         }
         co_return Result<void>{};

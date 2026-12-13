@@ -27,6 +27,7 @@ namespace lyren::spotify {
         bool collect_albums = false, collect_playlists = false, follow_artists = false;
         bool playlist_edit = false, playlist_order = false, private_playlists = false;
         bool recommendations = false;
+        bool lyrics = false;
     };
 
     struct Home {

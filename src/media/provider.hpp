@@ -100,6 +100,10 @@ namespace lyren {
         virtual bool available() const {
             return true;
         }
+        // Whether the configured backend was reachable at the last check. Sources without a backend stay true.
+        virtual bool service_online() const {
+            return true;
+        }
         // Whether the source may be used implicitly for cross-platform fallback and lyrics. An explicit pick
         // in search or a transfer dialog still works.
         virtual bool automatic() const {

@@ -82,6 +82,7 @@ TEST_CASE("Spotify client maps capabilities and the home feed") {
     CHECK(caps->search[3]);
     CHECK_FALSE(caps->search[4]);
     CHECK(caps->library);
+    CHECK(caps->lyrics);
     CHECK(caps->recommendations);
 
     auto home = run(loop, client.home(server.url(), ""));
@@ -191,6 +192,114 @@ TEST_CASE("Spotify client writes playlist changes") {
     REQUIRE(run(loop, client.reorder_playlist("p", tracks, server.url(), "")));
 }
 
+TEST_CASE("Spotify rejects non-loopback service URLs") {
+    Loop loop;
+    net::Http http;
+    spotify::Spotify provider{loop, http};
+    auto result = run(loop, provider.import_session(R"({"service_url":"http://example.com","service_token":""})"));
+    REQUIRE_FALSE(result);
+    CHECK(result.error().find("loopback") != std::string::npos);
+}
+
+TEST_CASE("Spotify provider pages through playlists and liked songs") {
+    const std::string a =
+        R"({"id":"a","uri":"spotify:track:a","title":"A","artist":"X","artists":[],"album":{"id":"al","name":"Al"},"cover":"","duration_ms":1000,"explicit":false,"playable":true})";
+    const std::string b =
+        R"({"id":"b","uri":"spotify:track:b","title":"B","artist":"X","artists":[],"album":{"id":"al","name":"Al"},"cover":"","duration_ms":1000,"explicit":false,"playable":true})";
+    test::Server server([&](std::string_view request) {
+        if (request.starts_with("GET /health")) {
+            return test::ok(R"({"ok":true,"data":{"service":"spotify-local","version":"0.1.0","logged_in":true,"device_name":"spotify-local"}})");
+        }
+        if (request.starts_with("GET /capabilities")) {
+            return test::ok(R"({"ok":true,"data":{"search":{"tracks":true},"library":true,"likes":true,"lyrics":true}})");
+        }
+        if (request.starts_with("GET /playlists/p?offset=0")) {
+            return test::ok(std::format(
+                R"({{"ok":true,"data":{{"playlist":{{"id":"p","uri":"spotify:playlist:p","title":"P","creator":"","creator_id":"","cover":"","about":"","tags":[],"play_count":-1,"subscribed_count":-1,"count":2,"collected":false,"commentable":false,"collectable":true,"owned":true}},"tracks":{{"items":[{}],"next":1,"total":2}}}}}}}})",
+                a));
+        }
+        if (request.starts_with("GET /playlists/p?offset=1")) {
+            return test::ok(std::format(
+                R"({{"ok":true,"data":{{"playlist":{{"id":"p","uri":"spotify:playlist:p","title":"P","creator":"","creator_id":"","cover":"","about":"","tags":[],"play_count":-1,"subscribed_count":-1,"count":2,"collected":false,"commentable":false,"collectable":true,"owned":true}},"tracks":{{"items":[{}],"next":null,"total":2}}}}}}}})",
+                b));
+        }
+        if (request.starts_with("GET /library/liked?offset=0")) {
+            return test::ok(std::format(R"({{"ok":true,"data":{{"items":[{}],"next":1,"total":2}}}})", a));
+        }
+        if (request.starts_with("GET /library/liked?offset=1")) {
+            return test::ok(std::format(R"({{"ok":true,"data":{{"items":[{}],"next":null,"total":2}}}})", b));
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Spotify provider{loop, http};
+    const std::string settings = std::format(R"({{"service_url":"{}","service_token":""}})", server.url());
+    REQUIRE(run(loop, provider.import_session(settings)));
+
+    auto playlist = run(loop, provider.tracks({.kind = CardKind::playlist, .source = Source::spotify, .id = "p"}));
+    REQUIRE(playlist);
+    REQUIRE(playlist->size() == 2);
+    CHECK(playlist->at(0).id == "a");
+    CHECK(playlist->at(1).id == "b");
+
+    auto liked = run(loop, provider.tracks({.kind = CardKind::playlist, .source = Source::spotify, .id = "liked"}));
+    REQUIRE(liked);
+    REQUIRE(liked->size() == 2);
+    CHECK(liked->at(0).id == "a");
+    CHECK(liked->at(1).id == "b");
+
+    auto page = run(loop, provider.playlist({.kind = CardKind::playlist, .source = Source::spotify, .id = "p"}));
+    REQUIRE(page);
+    REQUIRE(page->tracks.size() == 2);
+    CHECK(page->count == 2);
+    CHECK(page->next_offset == -1);
+
+    auto liked_page = run(loop, provider.playlist({.kind = CardKind::playlist, .source = Source::spotify, .id = "liked"}));
+    REQUIRE(liked_page);
+    REQUIRE(liked_page->tracks.size() == 2);
+    CHECK(liked_page->count == 2);
+    CHECK(liked_page->next_offset == -1);
+}
+
+TEST_CASE("Spotify skips lyrics when the service does not advertise them") {
+    test::Server server([](std::string_view request) {
+        if (request.starts_with("GET /health")) {
+            return test::ok(R"({"ok":true,"data":{"service":"spotify-local","version":"0.1.0","logged_in":true,"device_name":"spotify-local"}})");
+        }
+        if (request.starts_with("GET /capabilities")) {
+            return test::ok(R"({"ok":true,"data":{"search":{"tracks":true},"library":true,"likes":true,"lyrics":false}})");
+        }
+        if (request.starts_with("GET /lyrics/")) {
+            return test::ok(R"({"ok":true,"data":{"lines":[{"time_ms":0,"text":"unexpected"}]}})");
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Spotify provider{loop, http};
+    const std::string settings = std::format(R"({{"service_url":"{}","service_token":""}})", server.url());
+    REQUIRE(run(loop, provider.import_session(settings)));
+    auto lyrics = run(loop, provider.lyrics({.id = "a", .source = Source::spotify}));
+    REQUIRE(lyrics);
+    CHECK(lyrics->empty());
+}
+
+TEST_CASE("Spotify client treats a rejected logout as an error") {
+    test::Server server([](std::string_view request) {
+        CHECK(request.starts_with("POST /logout HTTP/1.1"));
+        return test::ok(R"({"ok":false,"error":{"code":"unauthorized","message":"bad token"}})");
+    });
+    Loop loop;
+    net::Http http;
+    spotify::Client client{loop, http};
+    auto result = run(loop, client.logout(server.url(), ""));
+    REQUIRE_FALSE(result);
+    CHECK(result.error() == "bad token");
+}
+
 TEST_CASE("Spotify provider saves service settings and validates the account") {
     test::Server server([](std::string_view request) {
         if (request.starts_with("POST /logout")) {
@@ -215,6 +324,7 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
     REQUIRE(run(loop, provider.import_session(settings)));
     CHECK(provider.logged_in());
     CHECK(provider.available());
+    CHECK(provider.service_online());
     CHECK_FALSE(provider.automatic());
     CHECK(provider.on_demand);
     CHECK(provider.session().at("service_url") == server.url());

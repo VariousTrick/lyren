@@ -392,6 +392,8 @@ Lyren 根据这个关闭 UI 入口。服务返回 `false` 的能力，Lyren 不�
 
 ### 4.3 登录
 
+Lyren 客户端当前不调用这些登录端点：它在账号对话框保存 `service_url` / `service_token`，只通过 `/health` 读取登录状态。`/login/start` 和 `/login/poll` 供服务自己的控制菜单或其他客户端使用。
+
 #### `POST /login/start`
 
 响应：

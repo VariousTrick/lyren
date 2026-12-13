@@ -337,6 +337,7 @@ namespace lyren {
         std::vector<std::string> tags;
         int64_t play_count = -1, subscribed_count = -1;
         int count = -1;
+        int next_offset = -1;
         std::optional<bool> collected, commentable, collectable, owned;
         std::vector<Track> tracks;
     };

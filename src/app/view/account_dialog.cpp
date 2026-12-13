@@ -84,6 +84,7 @@ namespace lyren {
             const auto &account = library_.shelf(entry.source, entry.instance).account;
             const auto &caps = entry.provider->capabilities;
             const bool in = env_.signed_in(entry.source, entry.instance), qr = caps.qr_login, signer_only = accounts_.signer_connected(entry.source);
+            const bool spotify_offline = entry.source == Source::spotify && signer_only && !env_.provider(entry.source, entry.instance).service_online();
             source_face(ui, face, entry.source, account ? std::optional<std::string_view>(account->avatar) : std::nullopt);
             const ui::Id id = ui.id(entry.id);
             float right = row.right() - 14;
@@ -123,12 +124,13 @@ namespace lyren {
             const auto [b1, b2] = two_line_baselines(p, row, t.fs(type::lead), t.fs(type::caption), 3.f);
             p.text(face.right() + 14, b1, lyren::tr(entry.name), t.style(type::lead, t.text, text::medium), text_w);
             const std::string_view status =
-                account       ? std::string_view(account->name)
-                : in          ? lyren::tr("Signed in")
+                (account && in)   ? std::string_view(account->name)
+                : spotify_offline ? lyren::tr("Spotify service is not running")
+                : in              ? lyren::tr("Signed in")
                 : signer_only ? (entry.source == Source::spotify ? lyren::tr("Spotify service connected, not signed in") : lyren::tr("Signing service connected, not signed in"))
                 : caps.session_import ? (entry.source == Source::spotify ? lyren::tr("Spotify service not connected") : lyren::tr("Not signed in, anonymous playback ready"))
                                       : lyren::tr("Not signed in");
-            p.text(face.right() + 14, b2, status, t.style(type::caption, account || signer_only ? t.accent : t.text_dim), text_w);
+            p.text(face.right() + 14, b2, status, t.style(type::caption, (account && in) || signer_only ? t.accent : t.text_dim), text_w);
         }
         scroll_fade(p, view, t.elevated, off);
         scroll_fade(p, view, t.elevated, content_h - view.h - off, 18.f, 0.95f, true);

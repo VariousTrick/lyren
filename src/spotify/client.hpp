@@ -25,6 +25,7 @@ namespace lyren::spotify {
         std::array<bool, 5> search{true, false, false, false, false};
         bool library = false, likes = false, artist_intro = false;
         bool collect_albums = false, collect_playlists = false, follow_artists = false;
+        bool playlist_edit = false, playlist_order = false, private_playlists = false;
         bool recommendations = false;
     };
 
@@ -73,10 +74,16 @@ namespace lyren::spotify {
         Task<Result<void>> like(std::string_view track_id, bool on, std::string_view service_url, std::string_view service_token);
         Task<Result<void>> follow(std::string_view artist_id, bool on, std::string_view service_url, std::string_view service_token);
         Task<Result<void>> collect(std::string_view kind, std::string_view id, bool on, std::string_view service_url, std::string_view service_token);
+        Task<Result<Card>> create_playlist(std::string_view name, bool private_playlist, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> rename_playlist(std::string_view id, std::string_view name, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> delete_playlist(std::string_view id, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> edit_playlist(std::string_view id, const std::vector<Track> &tracks, bool add, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> reorder_playlist(std::string_view id, const std::vector<Track> &tracks, std::string_view service_url, std::string_view service_token);
         Task<Result<Resolved>> resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token);
 
     private:
         Task<Result<json::Value>> get_json(std::string_view path, std::string_view service_url, std::string_view service_token);
+        Task<Result<json::Value>> write(std::string_view method, std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token);
         Task<Result<void>> post(std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token);
         Task<Result<std::vector<Card>>> get_cards(std::string_view path, std::string_view service_url, std::string_view service_token);
 

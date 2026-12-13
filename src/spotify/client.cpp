@@ -28,6 +28,26 @@ namespace lyren::spotify {
             return out;
         }
 
+        std::string track_uri(std::string_view id) {
+            return id.starts_with("spotify:") ? std::string(id) : std::format("spotify:track:{}", id);
+        }
+
+        std::string json_string(std::string_view text) {
+            return json::write(std::string(text));
+        }
+
+        std::string track_uris_body(const std::vector<Track> &tracks) {
+            std::string body = R"({"tracks":[)";
+            for (size_t i = 0; i < tracks.size(); ++i) {
+                if (i) {
+                    body += ',';
+                }
+                body += json_string(track_uri(tracks[i].id));
+            }
+            body += "]}";
+            return body;
+        }
+
         std::vector<std::string> auth_headers(std::string_view token) {
             std::vector<std::string> headers;
             if (!token.empty()) {
@@ -213,12 +233,15 @@ namespace lyren::spotify {
         co_return json::field(value, "data");
     }
 
-    Task<Result<void>> Client::post(std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token) {
+    Task<Result<Json>> Client::write(std::string_view method, std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token) {
         auto headers = auth_headers(service_token);
         headers.push_back("Content-Type: application/json");
         const std::string suffix = path.starts_with('/') ? std::string(path) : "/" + std::string(path);
-        auto response =
-            co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + suffix, .body = std::string(body), .headers = std::move(headers)}, net::Retry::never);
+        net::Request request{.url = normalized_url(service_url) + suffix, .headers = std::move(headers), .method = std::string(method)};
+        if (!body.empty()) {
+            request.body = std::string(body);
+        }
+        auto response = co_await net::fetch_retry(loop_, http_, std::move(request), net::Retry::never);
         if (!response.error.empty()) {
             co_return std::unexpected("Spotify service is not running; start it and try again");
         }
@@ -228,6 +251,17 @@ namespace lyren::spotify {
         }
         if (!json::boolean(json::field(value, "ok"))) {
             co_return std::unexpected(service_error(value, response.status));
+        }
+        if (response.status < 200 || response.status >= 300) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return json::field(value, "data");
+    }
+
+    Task<Result<void>> Client::post(std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await write("POST", path, body, service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
         }
         co_return Result<void>{};
     }
@@ -266,6 +300,9 @@ namespace lyren::spotify {
         caps.collect_albums = collect;
         caps.collect_playlists = collect;
         caps.follow_artists = json::boolean(json::field(*data, "follow"));
+        caps.playlist_edit = json::boolean(json::field(*data, "playlist_edit"));
+        caps.playlist_order = json::boolean(json::field(*data, "playlist_order"));
+        caps.private_playlists = json::boolean(json::field(*data, "private_playlists"));
         caps.recommendations = json::boolean(json::field(*data, "recommendations"));
         co_return caps;
     }
@@ -333,6 +370,48 @@ namespace lyren::spotify {
 
     Task<Result<void>> Client::collect(std::string_view kind, std::string_view id, bool on, std::string_view service_url, std::string_view service_token) {
         co_return co_await post("/collect", std::format(R"({{"kind":"{}","id":"{}","on":{}}})", kind, id, on ? "true" : "false"), service_url, service_token);
+    }
+
+    Task<Result<Card>> Client::create_playlist(std::string_view name, bool private_playlist, std::string_view service_url, std::string_view service_token) {
+        const std::string body = std::format(R"({{"name":{},"private":{}}})", json_string(name), private_playlist ? "true" : "false");
+        auto data = co_await write("POST", "/playlists", body, service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return parse_card(*data);
+    }
+
+    Task<Result<void>> Client::rename_playlist(std::string_view id, std::string_view name, std::string_view service_url, std::string_view service_token) {
+        const std::string body = std::format(R"({{"name":{}}})", json_string(name));
+        auto data = co_await write("PATCH", std::format("/playlists/{}", id), body, service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return Result<void>{};
+    }
+
+    Task<Result<void>> Client::delete_playlist(std::string_view id, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await write("DELETE", std::format("/playlists/{}", id), {}, service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return Result<void>{};
+    }
+
+    Task<Result<void>> Client::edit_playlist(std::string_view id, const std::vector<Track> &tracks, bool add, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await write(add ? "POST" : "DELETE", std::format("/playlists/{}/tracks", id), track_uris_body(tracks), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return Result<void>{};
+    }
+
+    Task<Result<void>> Client::reorder_playlist(std::string_view id, const std::vector<Track> &tracks, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await write("POST", std::format("/playlists/{}/reorder", id), track_uris_body(tracks), service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        co_return Result<void>{};
     }
 
     Task<Result<std::vector<Card>>> Client::collected_albums(std::string_view service_url, std::string_view service_token) {

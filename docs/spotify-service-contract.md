@@ -380,8 +380,8 @@ Lyren 根据这个关闭 UI 入口。服务返回 `false` 的能力，Lyren 不�
 
 参考服务当前实现的状态：
 
-- 已实现并声明为 `true`：`login`, `resolve`, `search`, `library`, `likes`, `collect`, `follow`, `artist_intro`, `lyrics`, `recommendations`, `session_import`
-- 仍为 `false`：`playlist_edit`, `playlist_order`, `private_playlists`, `recent_plays`, `radio`
+- 已实现并声明为 `true`：`login`, `resolve`, `search`, `library`, `likes`, `collect`, `follow`, `playlist_edit`, `playlist_order`, `private_playlists`, `artist_intro`, `lyrics`, `recommendations`, `session_import`
+- 仍为 `false`：`recent_plays`, `radio`
 - 与 Lyren 无关或 Spotify 不提供：`comments`, `profiles`, `posts`, `ranking`, `offline`, `lossless`, `connect`
 
 ### 4.3 登录
@@ -696,7 +696,7 @@ POST /resolve
 { "name": "My playlist", "private": false }
 ```
 
-返回新 `Card`。
+返回新 `Card`。`private` 为 `true` 时服务应创建私有歌单。
 
 #### `PATCH /playlists/{id}`
 
@@ -704,11 +704,11 @@ POST /resolve
 { "name": "New name", "private": true }
 ```
 
-返回更新后的 `playlist`。
+`private` 可选。返回更新后的 `playlist` `Card`。
 
 #### `DELETE /playlists/{id}`
 
-返回：
+从资料库移除歌单。返回：
 
 ```json
 { "ok": true, "data": { "deleted": true } }
@@ -718,13 +718,17 @@ POST /resolve
 
 ```json
 {
-  "tracks": ["spotify:track:...", "..."],
-  "position": 0
+  "tracks": ["spotify:track:...", "..."]
 }
 ```
 
-- 单次最多 100 首。
-- 返回实际写入数量。
+- 单次建议不超过 100 首。
+- 参考服务追加到歌单末尾；需要指定位置时先添加再调用 `/reorder`。
+- 返回实际写入数量：
+
+```json
+{ "ok": true, "data": { "written": 3 } }
+```
 
 #### `DELETE /playlists/{id}/tracks`
 
@@ -732,6 +736,12 @@ POST /resolve
 {
   "tracks": ["spotify:track:...", "..."]
 }
+```
+
+返回实际移除数量：
+
+```json
+{ "ok": true, "data": { "removed": 2 } }
 ```
 
 #### `POST /playlists/{id}/reorder`
@@ -742,7 +752,15 @@ POST /resolve
 }
 ```
 
-服务按给定顺序读回并确认。
+- `tracks` 是歌单的完整目标顺序。
+- 服务按给定顺序读回并确认。
+- 返回实际移动数量：
+
+```json
+{ "ok": true, "data": { "moved": 4 } }
+```
+
+写操作只在 `playlist_edit` / `playlist_order` 为 `true` 时调用。
 
 ### 4.10 `GET /home`
 

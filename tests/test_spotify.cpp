@@ -64,7 +64,7 @@ TEST_CASE("Spotify client maps capabilities and the home feed") {
     test::Server server([](std::string_view request) {
         if (request.starts_with("GET /capabilities")) {
             return test::ok(
-                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"lyrics":true,"artist_intro":true,"collect":true,"follow":true,"playlist_edit":false,"playlist_order":false,"private_playlists":false,"recommendations":true,"session_import":true,"qr_login":false}})");
+                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"lyrics":true,"artist_intro":true,"collect":true,"follow":true,"playlist_edit":true,"playlist_order":true,"private_playlists":true,"recommendations":true,"session_import":true,"qr_login":false}})");
         }
         if (request.starts_with("GET /home")) {
             return test::ok(
@@ -143,6 +143,54 @@ TEST_CASE("Spotify client writes follows and collections and reads them back") {
     CHECK(artists->front().kind == CardKind::artist);
 }
 
+TEST_CASE("Spotify client writes playlist changes") {
+    test::Server server([](std::string_view request) {
+        if (request.starts_with("POST /playlists HTTP/1.1")) {
+            CHECK(request.contains("\"name\":\"New mix\""));
+            CHECK(request.contains("\"private\":true"));
+            return test::ok(
+                R"({"ok":true,"data":{"kind":"playlist","id":"p","title":"New mix","subtitle":"","cover":"","count":0,"count_kind":"songs","owned":true,"collectable":false}})");
+        }
+        if (request.starts_with("PATCH /playlists/p HTTP/1.1")) {
+            CHECK(request.contains("\"name\":\"Renamed\""));
+            return test::ok(
+                R"({"ok":true,"data":{"kind":"playlist","id":"p","title":"Renamed","subtitle":"","cover":"","count":0,"count_kind":"songs","owned":true,"collectable":false}})");
+        }
+        if (request.starts_with("DELETE /playlists/p HTTP/1.1")) {
+            return test::ok(R"({"ok":true,"data":{"deleted":true}})");
+        }
+        if (request.starts_with("POST /playlists/p/tracks HTTP/1.1")) {
+            CHECK(request.contains("spotify:track:4uLU6hMCjMI75M1A2tKUQC"));
+            return test::ok(R"({"ok":true,"data":{"written":1}})");
+        }
+        if (request.starts_with("DELETE /playlists/p/tracks HTTP/1.1")) {
+            CHECK(request.contains("spotify:track:4uLU6hMCjMI75M1A2tKUQC"));
+            return test::ok(R"({"ok":true,"data":{"removed":1}})");
+        }
+        if (request.starts_with("POST /playlists/p/reorder HTTP/1.1")) {
+            CHECK(request.contains("spotify:track:4uLU6hMCjMI75M1A2tKUQC"));
+            return test::ok(R"({"ok":true,"data":{"moved":1}})");
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Client client{loop, http};
+    auto created = run(loop, client.create_playlist("New mix", true, server.url(), ""));
+    REQUIRE(created);
+    CHECK(created->id == "p");
+    CHECK(created->title == "New mix");
+    CHECK(created->owned);
+    REQUIRE(run(loop, client.rename_playlist("p", "Renamed", server.url(), "")));
+    REQUIRE(run(loop, client.delete_playlist("p", server.url(), "")));
+    Track track{.id = "4uLU6hMCjMI75M1A2tKUQC", .source = Source::spotify};
+    std::vector<Track> tracks{track};
+    REQUIRE(run(loop, client.edit_playlist("p", tracks, true, server.url(), "")));
+    REQUIRE(run(loop, client.edit_playlist("p", tracks, false, server.url(), "")));
+    REQUIRE(run(loop, client.reorder_playlist("p", tracks, server.url(), "")));
+}
+
 TEST_CASE("Spotify provider saves service settings and validates the account") {
     test::Server server([](std::string_view request) {
         if (request.starts_with("POST /logout")) {
@@ -150,7 +198,7 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
         }
         if (request.starts_with("GET /capabilities")) {
             return test::ok(
-                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"lyrics":true,"artist_intro":true,"collect":true,"follow":true,"playlist_edit":false,"playlist_order":false,"private_playlists":false,"recommendations":true,"session_import":true,"qr_login":false}})");
+                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"lyrics":true,"artist_intro":true,"collect":true,"follow":true,"playlist_edit":true,"playlist_order":true,"private_playlists":true,"recommendations":true,"session_import":true,"qr_login":false}})");
         }
         CHECK(request.starts_with("GET /health HTTP/1.1"));
         if (request.contains("Authorization: Bearer saved-token")) {
@@ -179,6 +227,9 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
     CHECK(provider.capabilities.collect_albums);
     CHECK(provider.capabilities.collect_playlists);
     CHECK(provider.capabilities.follow_artists);
+    CHECK(provider.capabilities.playlist_edit);
+    CHECK(provider.capabilities.playlist_order);
+    CHECK(provider.capabilities.private_playlists);
     auto account = run(loop, provider.account());
     REQUIRE(account);
     CHECK(account->name == "Listener");

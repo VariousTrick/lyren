@@ -305,7 +305,13 @@ Authorization: Bearer <service_token>
 
 未登录时 `logged_in: false`，`account` 为 `null` 或省略。
 
-`account` 是可选字段。服务无法读取账号资料时可以省略，客户端应使用中性的账号名。
+`account` 是可选字段：
+
+- `id`：Spotify 用户名，稳定标识，用于账号隔离
+- `name`：显示名，优先使用 Spotify profile 的 display name
+- `avatar`：头像 URL，可以为空
+- 服务能读取账号资料时，应尽量返回显示名和头像；读取失败时可以只用用户名作为 `name`，`avatar` 留空
+- 客户端应把空 `avatar` 当作没有头像，使用中性占位或音源图标
 
 ### 4.2 `GET /capabilities`
 

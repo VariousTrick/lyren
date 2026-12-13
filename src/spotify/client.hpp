@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +19,16 @@ namespace lyren::spotify {
         bool logged_in = false;
         std::string name;
         std::string avatar;
+    };
+
+    struct ServiceCapabilities {
+        std::array<bool, 5> search{true, false, false, false, false};
+        bool library = false, likes = false, artist_intro = false;
+        bool recommendations = false;
+    };
+
+    struct Home {
+        std::vector<Card> daily, recommended;
     };
 
     struct Resolved {
@@ -41,6 +52,8 @@ namespace lyren::spotify {
         Client(Loop &loop, net::Http &http);
 
         Task<Result<Health>> health(std::string_view service_url, std::string_view service_token);
+        Task<Result<ServiceCapabilities>> capabilities(std::string_view service_url, std::string_view service_token);
+        Task<Result<Home>> home(std::string_view service_url, std::string_view service_token);
         Task<Result<void>> logout(std::string_view service_url, std::string_view service_token);
         Task<Result<Batch>> search(std::string_view query, SearchKind kind, int offset, int limit, std::string_view service_url, std::string_view service_token);
         Task<Result<Track>> track(std::string_view id, std::string_view service_url, std::string_view service_token);

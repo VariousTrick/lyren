@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+
 #include "core/string_map.hpp"
 #include "media/provider.hpp"
 #include "spotify/client.hpp"
@@ -38,15 +40,24 @@ namespace lyren::spotify {
         Task<Result<Batch>> artist_albums(std::string id, int offset) override;
         Task<Result<std::vector<std::pair<std::string, std::string>>>> artist_intro(std::string id) override;
         Task<Result<PlaylistInfo>> playlist(Card card) override;
+        Task<Result<std::vector<Card>>> recommended_playlists() override;
         Task<Result<std::pair<Card, std::vector<Card>>>> user_playlists(std::string uid) override;
         Task<Result<std::vector<std::string>>> liked_ids(std::string uid) override;
         Task<Result<void>> like(Track track, bool on) override;
 
     private:
+        void apply_capabilities(const ServiceCapabilities &caps);
+        void reset_capabilities();
+        Task<Result<std::vector<Card>>> daily_playlists();
+        Task<Result<Home>> load_home();
+
         Client client_;
         StringMap<std::string> session_;
         std::move_only_function<void()> on_session_;
         bool logged_in_ = false;
+        bool recommendations_ = false;
+        std::optional<Home> home_;
+        std::chrono::steady_clock::time_point home_at_{};
         std::string account_name_, account_avatar_;
     };
 

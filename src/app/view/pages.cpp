@@ -921,7 +921,8 @@ namespace lyren {
             y += daily_h;
         }
         const Listing &res = lib.recommended;
-        section_heading(ui, body.x, y, body.w, lyren::tr("Recommended playlists"), res.cards.empty() ? SmallText<24>{} : int_text(res.cards.size()));
+        section_heading(ui, body.x, y, body.w, lyren::tr(browser_.active() == Source::spotify ? "Recommended" : "Recommended playlists"),
+                        res.cards.empty() ? SmallText<24>{} : int_text(res.cards.size()));
         y += 42;
         if (!page_status(ui, {body.x, y, body.w, std::max(120.f, r.bottom() - y)}, res.loading && res.cards.empty(), res.error, false, Placeholder::cards)) {
             const Rect rec_r{body.x, y, body.w, 0};
@@ -2136,7 +2137,7 @@ namespace lyren {
         ui.push_clip({scroll_clip.x, cut_y, scroll_clip.w, std::max(0.f, scroll_clip.bottom() - cut_y)});
 
         // Songs and albums load a page at a time as they scroll; each tab loads the first time it is picked.
-        const std::array<std::string_view, 3> tabs = {lyren::tr("Songs"), lyren::tr("Albums"), lyren::tr("About")};
+        const std::array<std::string_view, 3> tabs = {lyren::tr(c.source == Source::spotify ? "Popular" : "Songs"), lyren::tr("Albums"), lyren::tr("About")};
         const Rect bar{head.x, r.y + bar_top_rel - off, head.w, 38};
         p.rect({bar.x, bar.bottom() - 1, bar.w, 1}, t.line());
         const bool busy = res.loading || a.loading;

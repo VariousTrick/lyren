@@ -12,6 +12,7 @@
 
 #include "core/encoding.hpp"
 #include "core/json.hpp"
+#include "core/string_map.hpp"
 #include "net/fetch.hpp"
 
 namespace lyren::spotify {
@@ -210,6 +211,48 @@ namespace lyren::spotify {
             co_return std::unexpected(service_error(value, response.status));
         }
         co_return json::field(value, "data");
+    }
+
+    Task<Result<ServiceCapabilities>> Client::capabilities(std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json("/capabilities", service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        ServiceCapabilities caps;
+        const auto &search = json::field(*data, "search");
+        if (search.is_object()) {
+            caps.search = {json::boolean(json::field(search, "tracks")), json::boolean(json::field(search, "albums")), json::boolean(json::field(search, "artists")),
+                           json::boolean(json::field(search, "playlists")), json::boolean(json::field(search, "users"))};
+        }
+        caps.library = json::boolean(json::field(*data, "library"));
+        caps.likes = json::boolean(json::field(*data, "likes"));
+        caps.artist_intro = json::boolean(json::field(*data, "artist_intro"));
+        caps.recommendations = json::boolean(json::field(*data, "recommendations"));
+        co_return caps;
+    }
+
+    Task<Result<Home>> Client::home(std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json("/home", service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        Home home;
+        StringHashSet seen;
+        for (const auto &section : json::array(json::field(*data, "sections"))) {
+            const std::string id = json::text(section, "id");
+            for (const auto &item : json::array(json::field(section, "items"))) {
+                auto card = parse_card(item);
+                if (!card) {
+                    co_return std::unexpected(card.error());
+                }
+                if (id == "daily") {
+                    home.daily.push_back(std::move(*card));
+                } else if (seen.insert(lyren::key(*card)).second) {
+                    home.recommended.push_back(std::move(*card));
+                }
+            }
+        }
+        co_return home;
     }
 
     Task<Result<LibraryResult>> Client::library_playlists(std::string_view service_url, std::string_view service_token) {

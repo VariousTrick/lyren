@@ -47,25 +47,58 @@ namespace lyren::spotify {
 
     Spotify::Spotify(Loop &loop, net::Http &http)
     : client_(loop, http) {
-        capabilities.search = {true, true, true, true, false};
+        capabilities.search = {true, false, false, false, false};
         capabilities.accounts = true;
         capabilities.session_import = true;
-        capabilities.artist_intro = true;
-        capabilities.library = true;
-        capabilities.likes = true;
+    }
+
+    void Spotify::apply_capabilities(const ServiceCapabilities &caps) {
+        capabilities.search = caps.search;
+        capabilities.library = caps.library;
+        capabilities.likes = caps.likes;
+        capabilities.artist_intro = caps.artist_intro;
+        recommendations_ = caps.recommendations;
+        if (recommendations_) {
+            features.daily.playlists = [this]() {
+                return daily_playlists();
+            };
+        } else {
+            features.daily.playlists = {};
+            home_.reset();
+        }
+    }
+
+    void Spotify::reset_capabilities() {
+        capabilities.search = {true, false, false, false, false};
+        capabilities.library = false;
+        capabilities.likes = false;
+        capabilities.artist_intro = false;
+        capabilities.session_import = true;
+        recommendations_ = false;
+        features.daily.playlists = {};
+        home_.reset();
     }
 
     Task<Result<void>> Spotify::initialize() {
         const auto &url = get(session_, "service_url");
         if (url.empty()) {
+            reset_capabilities();
             co_return Result<void>{};
         }
-        if (auto health = co_await client_.health(url, get(session_, "service_token")); health) {
-            logged_in_ = health->logged_in;
-            account_name_ = health->name;
-            account_avatar_ = health->avatar;
-        } else {
+        auto health = co_await client_.health(url, get(session_, "service_token"));
+        if (!health) {
             logged_in_ = false;
+            reset_capabilities();
+            co_return Result<void>{};
+        }
+        logged_in_ = health->logged_in;
+        account_name_ = health->name;
+        account_avatar_ = health->avatar;
+        auto caps = co_await client_.capabilities(url, get(session_, "service_token"));
+        if (caps) {
+            apply_capabilities(*caps);
+        } else {
+            reset_capabilities();
         }
         co_return Result<void>{};
     }
@@ -84,6 +117,12 @@ namespace lyren::spotify {
         logged_in_ = health->logged_in;
         account_name_ = health->name;
         account_avatar_ = health->avatar;
+        auto caps = co_await client_.capabilities(get(session_, "service_url"), get(session_, "service_token"));
+        if (caps) {
+            apply_capabilities(*caps);
+        } else {
+            reset_capabilities();
+        }
         if (on_session_) {
             on_session_();
         }
@@ -131,6 +170,7 @@ namespace lyren::spotify {
         logged_in_ = false;
         account_name_.clear();
         account_avatar_.clear();
+        reset_capabilities();
         if (on_session_) {
             on_session_();
         }
@@ -265,6 +305,46 @@ namespace lyren::spotify {
             co_return info;
         }
         co_return co_await client_.playlist(card.id, 0, 100, url, get(session_, "service_token"));
+    }
+
+    Task<Result<Home>> Spotify::load_home() {
+        const auto now = std::chrono::steady_clock::now();
+        if (home_ && now - home_at_ < std::chrono::seconds(60)) {
+            co_return *home_;
+        }
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        auto result = co_await client_.home(url, get(session_, "service_token"));
+        if (!result) {
+            co_return std::unexpected(result.error());
+        }
+        home_ = std::move(*result);
+        home_at_ = now;
+        co_return *home_;
+    }
+
+    Task<Result<std::vector<Card>>> Spotify::daily_playlists() {
+        if (!recommendations_) {
+            co_return std::vector<Card>{};
+        }
+        auto home = co_await load_home();
+        if (!home) {
+            co_return std::unexpected(home.error());
+        }
+        co_return std::move(home->daily);
+    }
+
+    Task<Result<std::vector<Card>>> Spotify::recommended_playlists() {
+        if (!recommendations_) {
+            co_return std::vector<Card>{};
+        }
+        auto home = co_await load_home();
+        if (!home) {
+            co_return std::unexpected(home.error());
+        }
+        co_return std::move(home->recommended);
     }
 
     Task<Result<std::pair<Card, std::vector<Card>>>> Spotify::user_playlists(std::string) {

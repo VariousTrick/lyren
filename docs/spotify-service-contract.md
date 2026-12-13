@@ -104,18 +104,44 @@ Authorization: Bearer <service_token>
   "ok": true,
   "data": {
     "items": [],
-    "next": "cursor-or-null",
+    "next": 20,
     "total": 123
   }
 }
 ```
 
-- `next` 是服务端游标；`null` 表示没有下一页。
+- `next` 是下一次请求的整数 `offset`，或 `null` 表示没有下一页。
+- 客户端把 `next` 原样作为下一次请求的 `offset`。
 - 不要用 `items.size()` 推断是否有下一页。
 - `total` 可以是估计值，也可以是 `null`。
 - `offset` 和 `limit` 是请求参数；`limit` 最大值由服务定义，建议 50。
 
-### 2.8 时间
+### 2.8 能力协商与降级
+
+服务用 `/capabilities` 声明自己实现了哪些可选能力。客户端必须按能力调用端点，不能假设所有端点都存在。
+
+必需端点（任何服务都应实现）：
+
+| 端点 | 用途 |
+|---|---|
+| `GET /health` | 连接与登录状态 |
+| `POST /resolve` | 播放解析 |
+| `GET /tracks/{id}` | 单曲详情与分享链接 |
+| `GET /search?q=&type=track` | 单曲搜索 |
+
+其余端点都是可选能力，由 `/capabilities` 对应字段为 `true` 时启用。
+
+规则：
+
+- `/capabilities` 本身是可选端点。没有它或请求失败时，客户端只假定必需端点可用。
+- 缺失的能力字段按 `false` 处理。
+- 未知字段忽略。
+- 客户端只能调用能力为 `true` 的端点。
+- 服务返回 `false` 的能力，即使端点存在，客户端也不能调用。
+- 可选端点返回 `unsupported` 时，客户端本次会话内关闭该能力，不要重复调用。
+- 新增能力字段必须向后兼容；旧客户端忽略未知字段即可。
+
+### 2.9 时间
 
 - `duration_ms`、`time_ms`：整数毫秒。
 - `expires_at`：Unix 秒。
@@ -279,6 +305,8 @@ Authorization: Bearer <service_token>
 
 未登录时 `logged_in: false`，`account` 为 `null` 或省略。
 
+`account` 是可选字段。服务无法读取账号资料时可以省略，客户端应使用中性的账号名。
+
 ### 4.2 `GET /capabilities`
 
 ```json
@@ -301,22 +329,60 @@ Authorization: Bearer <service_token>
     "playlist_edit": true,
     "playlist_order": true,
     "private_playlists": true,
+    "artist_intro": true,
     "lyrics": true,
     "recent_plays": true,
-    "recommendations": false,
+    "recommendations": true,
     "radio": false,
+    "toplists": false,
+    "square": false,
+    "releases": false,
+    "similar": false,
     "comments": false,
     "profiles": false,
     "posts": false,
     "ranking": false,
     "offline": false,
     "lossless": false,
-    "connect": false
+    "connect": false,
+    "session_import": true,
+    "qr_login": false
   }
 }
 ```
 
 Lyren 根据这个关闭 UI 入口。服务返回 `false` 的能力，Lyren 不能调用对应端点。
+
+能力与端点对照：
+
+| 能力 | 相关端点 |
+|---|---|
+| `login` | `/login/start`, `/login/poll`, `/logout` |
+| `resolve` | `/resolve` |
+| `search.tracks` | `/search?type=track` |
+| `search.albums` | `/search?type=album` |
+| `search.artists` | `/search?type=artist` |
+| `search.playlists` | `/search?type=playlist` |
+| `library` | `/library/playlists` |
+| `likes` | `/library/liked`, `/like` |
+| `artist_intro` | `/artists/{id}/intro` |
+| `lyrics` | `/lyrics/{id}` |
+| `recommendations` | `/home` |
+| `recent_plays` | `/recent` |
+| `toplists` | `/toplists` |
+| `square` | `/categories`, `/square` |
+| `releases` | `/releases` |
+| `similar` | `/similar` |
+| `collect` | `/collect` |
+| `follow` | `/follow` |
+| `playlist_edit` | `POST/DELETE /playlists/{id}/tracks` |
+| `playlist_order` | `/playlists/{id}/reorder` |
+
+参考服务当前实现的状态：
+
+- 已实现并声明为 `true`：`login`, `resolve`, `search`, `library`, `likes`, `artist_intro`, `lyrics`, `recommendations`, `session_import`
+- 仍为 `false`：`collect`, `follow`, `playlist_edit`, `playlist_order`, `private_playlists`, `recent_plays`, `radio`
+- 与 Lyren 无关或 Spotify 不提供：`comments`, `profiles`, `posts`, `ranking`, `offline`, `lossless`, `connect`
 
 ### 4.3 登录
 
@@ -678,7 +744,46 @@ POST /resolve
 
 服务按给定顺序读回并确认。
 
-### 4.10 可选端点
+### 4.10 `GET /home`
+
+首页与推荐。只有 `recommendations: true` 时客户端才调用。
+
+响应：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "sections": [
+      {
+        "id": "daily",
+        "title": "Daily Mixes",
+        "items": []
+      },
+      {
+        "id": "spotify:section:...",
+        "title": "Made for you",
+        "items": []
+      }
+    ]
+  }
+}
+```
+
+- `items` 是 `Card` 列表，只包含音乐内容：playlist、album、artist。
+- 服务端必须过滤播客、有声书、视频和广告。
+- `id` 是稳定标识；`daily` 表示每日推荐，其余 id 由服务定义。
+- `title` 是展示文字；客户端可以本地化或覆盖。
+- 客户端可以只消费自己认识的 section，未知 section 可以忽略或按 `title` 渲染。
+- 没有推荐时返回空数组，不要返回错误。
+
+参考服务的做法：
+
+- 把 Spotify 的 Daily Mix 单独放进 `daily` section
+- 把其余音乐 section 按标题和顺序返回
+- 跳过只有单张卡片的 baseline section，避免推荐页被噪声占满
+
+### 4.11 可选端点
 
 以下端点只有在 `capabilities` 为 `true` 时 Lyren 才调用：
 

@@ -60,10 +60,47 @@ TEST_CASE("Spotify client reports a service error") {
     CHECK(result.error() == "Spotify session expired");
 }
 
+TEST_CASE("Spotify client maps capabilities and the home feed") {
+    test::Server server([](std::string_view request) {
+        if (request.starts_with("GET /capabilities")) {
+            return test::ok(
+                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"lyrics":true,"artist_intro":true,"collect":false,"follow":false,"playlist_edit":false,"playlist_order":false,"private_playlists":false,"recommendations":true,"session_import":true,"qr_login":false}})");
+        }
+        if (request.starts_with("GET /home")) {
+            return test::ok(
+                R"({"ok":true,"data":{"sections":[{"id":"daily","title":"Daily Mixes","items":[{"kind":"playlist","id":"d1","title":"Daily 1","subtitle":"Spotify","cover":"","count":0,"count_kind":"none","owned":false,"collectable":false}]},{"id":"s1","title":"Made for you","items":[{"kind":"album","id":"a1","title":"Discovery","subtitle":"2001","cover":"","count":0,"count_kind":"none","owned":false,"collectable":true}]},{"id":"s2","title":"Top mixes","items":[{"kind":"album","id":"a1","title":"Discovery","subtitle":"2001","cover":"","count":0,"count_kind":"none","owned":false,"collectable":true},{"kind":"artist","id":"ar1","title":"Daft Punk","subtitle":"","cover":"","count":0,"count_kind":"none","owned":false,"collectable":false}]}]}})");
+        }
+        return test::ok(R"({"ok":false,"error":{"code":"not_found","message":"not found"}})");
+    });
+
+    Loop loop;
+    net::Http http;
+    spotify::Client client{loop, http};
+    auto caps = run(loop, client.capabilities(server.url(), ""));
+    REQUIRE(caps);
+    CHECK(caps->search[0]);
+    CHECK(caps->search[3]);
+    CHECK_FALSE(caps->search[4]);
+    CHECK(caps->library);
+    CHECK(caps->recommendations);
+
+    auto home = run(loop, client.home(server.url(), ""));
+    REQUIRE(home);
+    REQUIRE(home->daily.size() == 1);
+    CHECK(home->daily[0].kind == CardKind::playlist);
+    REQUIRE(home->recommended.size() == 2);
+    CHECK(home->recommended[0].kind == CardKind::album);
+    CHECK(home->recommended[1].kind == CardKind::artist);
+}
+
 TEST_CASE("Spotify provider saves service settings and validates the account") {
     test::Server server([](std::string_view request) {
         if (request.starts_with("POST /logout")) {
             return test::ok(R"({"ok":true,"data":{"logged_in":false}})");
+        }
+        if (request.starts_with("GET /capabilities")) {
+            return test::ok(
+                R"({"ok":true,"data":{"search":{"tracks":true,"albums":true,"artists":true,"playlists":true,"users":false},"library":true,"likes":true,"lyrics":true,"artist_intro":true,"collect":false,"follow":false,"playlist_edit":false,"playlist_order":false,"private_playlists":false,"recommendations":true,"session_import":true,"qr_login":false}})");
         }
         CHECK(request.starts_with("GET /health HTTP/1.1"));
         if (request.contains("Authorization: Bearer saved-token")) {
@@ -81,6 +118,11 @@ TEST_CASE("Spotify provider saves service settings and validates the account") {
     CHECK(provider.logged_in());
     CHECK(provider.session().at("service_url") == server.url());
     CHECK(provider.session().at("service_token") == "saved-token");
+    CHECK(provider.capabilities.search[0]);
+    CHECK(provider.capabilities.search[1]);
+    CHECK(provider.capabilities.library);
+    CHECK(provider.capabilities.likes);
+    CHECK(provider.capabilities.artist_intro);
     auto account = run(loop, provider.account());
     REQUIRE(account);
     CHECK(account->name == "Listener");

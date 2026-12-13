@@ -380,8 +380,8 @@ Lyren 根据这个关闭 UI 入口。服务返回 `false` 的能力，Lyren 不�
 
 参考服务当前实现的状态：
 
-- 已实现并声明为 `true`：`login`, `resolve`, `search`, `library`, `likes`, `artist_intro`, `lyrics`, `recommendations`, `session_import`
-- 仍为 `false`：`collect`, `follow`, `playlist_edit`, `playlist_order`, `private_playlists`, `recent_plays`, `radio`
+- 已实现并声明为 `true`：`login`, `resolve`, `search`, `library`, `likes`, `collect`, `follow`, `artist_intro`, `lyrics`, `recommendations`, `session_import`
+- 仍为 `false`：`playlist_edit`, `playlist_order`, `private_playlists`, `recent_plays`, `radio`
 - 与 Lyren 无关或 Spotify 不提供：`comments`, `profiles`, `posts`, `ranking`, `offline`, `lossless`, `connect`
 
 ### 4.3 登录

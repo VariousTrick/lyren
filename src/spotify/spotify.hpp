@@ -44,6 +44,12 @@ namespace lyren::spotify {
         Task<Result<std::pair<Card, std::vector<Card>>>> user_playlists(std::string uid) override;
         Task<Result<std::vector<std::string>>> liked_ids(std::string uid) override;
         Task<Result<void>> like(Track track, bool on) override;
+        Task<Result<void>> follow(std::string artist, bool on) override;
+        Task<Result<void>> collect(std::string album, bool on) override;
+        Task<Result<void>> collect_playlist(std::string id, bool on) override;
+        Task<Result<std::vector<Card>>> collected_albums() override;
+        Task<Result<std::vector<Card>>> collected_playlists() override;
+        Task<Result<std::vector<Card>>> followed_artists() override;
 
     private:
         void apply_capabilities(const ServiceCapabilities &caps);

@@ -24,6 +24,7 @@ namespace lyren::spotify {
     struct ServiceCapabilities {
         std::array<bool, 5> search{true, false, false, false, false};
         bool library = false, likes = false, artist_intro = false;
+        bool collect_albums = false, collect_playlists = false, follow_artists = false;
         bool recommendations = false;
     };
 
@@ -66,11 +67,18 @@ namespace lyren::spotify {
         Task<Result<PlaylistInfo>> playlist(std::string_view id, int offset, int limit, std::string_view service_url, std::string_view service_token);
         Task<Result<LibraryResult>> library_playlists(std::string_view service_url, std::string_view service_token);
         Task<Result<Batch>> liked_tracks(int offset, int limit, std::string_view service_url, std::string_view service_token);
+        Task<Result<std::vector<Card>>> collected_albums(std::string_view service_url, std::string_view service_token);
+        Task<Result<std::vector<Card>>> collected_playlists(std::string_view service_url, std::string_view service_token);
+        Task<Result<std::vector<Card>>> followed_artists(std::string_view service_url, std::string_view service_token);
         Task<Result<void>> like(std::string_view track_id, bool on, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> follow(std::string_view artist_id, bool on, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> collect(std::string_view kind, std::string_view id, bool on, std::string_view service_url, std::string_view service_token);
         Task<Result<Resolved>> resolve(std::string_view track_uri, std::optional<int> bitrate, std::string_view service_url, std::string_view service_token);
 
     private:
         Task<Result<json::Value>> get_json(std::string_view path, std::string_view service_url, std::string_view service_token);
+        Task<Result<void>> post(std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token);
+        Task<Result<std::vector<Card>>> get_cards(std::string_view path, std::string_view service_url, std::string_view service_token);
 
         Loop &loop_;
         net::Http &http_;

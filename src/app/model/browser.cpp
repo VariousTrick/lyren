@@ -394,6 +394,9 @@ namespace lyren {
             card.count = info.count;
             card.count_kind = Card::Count::songs;
         }
+        if (info.owned) {
+            card.owned = *info.owned;
+        }
         if (!card.owned) {
             card.collectable = info.collectable.value_or(card.collectable);
         }

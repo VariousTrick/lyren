@@ -57,6 +57,9 @@ namespace lyren::spotify {
         capabilities.library = caps.library;
         capabilities.likes = caps.likes;
         capabilities.artist_intro = caps.artist_intro;
+        capabilities.collect_albums = caps.collect_albums;
+        capabilities.collect_playlists = caps.collect_playlists;
+        capabilities.follow_artists = caps.follow_artists;
         recommendations_ = caps.recommendations;
         if (recommendations_) {
             features.daily.playlists = [this]() {
@@ -73,6 +76,7 @@ namespace lyren::spotify {
         capabilities.library = false;
         capabilities.likes = false;
         capabilities.artist_intro = false;
+        capabilities.collect_albums = capabilities.collect_playlists = capabilities.follow_artists = false;
         capabilities.session_import = true;
         recommendations_ = false;
         features.daily.playlists = {};
@@ -387,6 +391,54 @@ namespace lyren::spotify {
             co_return std::unexpected("Configure the Spotify service in Accounts");
         }
         co_return co_await client_.like(track.id, on, url, get(session_, "service_token"));
+    }
+
+    Task<Result<void>> Spotify::follow(std::string artist, bool on) {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.follow(artist, on, url, get(session_, "service_token"));
+    }
+
+    Task<Result<void>> Spotify::collect(std::string album, bool on) {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.collect("album", album, on, url, get(session_, "service_token"));
+    }
+
+    Task<Result<void>> Spotify::collect_playlist(std::string id, bool on) {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.collect("playlist", id, on, url, get(session_, "service_token"));
+    }
+
+    Task<Result<std::vector<Card>>> Spotify::collected_albums() {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.collected_albums(url, get(session_, "service_token"));
+    }
+
+    Task<Result<std::vector<Card>>> Spotify::collected_playlists() {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.collected_playlists(url, get(session_, "service_token"));
+    }
+
+    Task<Result<std::vector<Card>>> Spotify::followed_artists() {
+        const auto &url = get(session_, "service_url");
+        if (url.empty()) {
+            co_return std::unexpected("Configure the Spotify service in Accounts");
+        }
+        co_return co_await client_.followed_artists(url, get(session_, "service_token"));
     }
 
 } // namespace lyren::spotify

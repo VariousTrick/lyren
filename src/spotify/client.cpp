@@ -213,6 +213,41 @@ namespace lyren::spotify {
         co_return json::field(value, "data");
     }
 
+    Task<Result<void>> Client::post(std::string_view path, std::string_view body, std::string_view service_url, std::string_view service_token) {
+        auto headers = auth_headers(service_token);
+        headers.push_back("Content-Type: application/json");
+        const std::string suffix = path.starts_with('/') ? std::string(path) : "/" + std::string(path);
+        auto response =
+            co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + suffix, .body = std::string(body), .headers = std::move(headers)}, net::Retry::never);
+        if (!response.error.empty()) {
+            co_return std::unexpected("Spotify service is not running; start it and try again");
+        }
+        Json value;
+        if (glz::read_json(value, response.body) || !value.is_object()) {
+            co_return std::unexpected("Spotify service returned invalid JSON");
+        }
+        if (!json::boolean(json::field(value, "ok"))) {
+            co_return std::unexpected(service_error(value, response.status));
+        }
+        co_return Result<void>{};
+    }
+
+    Task<Result<std::vector<Card>>> Client::get_cards(std::string_view path, std::string_view service_url, std::string_view service_token) {
+        auto data = co_await get_json(path, service_url, service_token);
+        if (!data) {
+            co_return std::unexpected(data.error());
+        }
+        std::vector<Card> cards;
+        for (const auto &item : json::array(json::field(*data, "items"))) {
+            auto card = parse_card(item);
+            if (!card) {
+                co_return std::unexpected(card.error());
+            }
+            cards.push_back(std::move(*card));
+        }
+        co_return cards;
+    }
+
     Task<Result<ServiceCapabilities>> Client::capabilities(std::string_view service_url, std::string_view service_token) {
         auto data = co_await get_json("/capabilities", service_url, service_token);
         if (!data) {
@@ -227,6 +262,10 @@ namespace lyren::spotify {
         caps.library = json::boolean(json::field(*data, "library"));
         caps.likes = json::boolean(json::field(*data, "likes"));
         caps.artist_intro = json::boolean(json::field(*data, "artist_intro"));
+        const bool collect = json::boolean(json::field(*data, "collect"));
+        caps.collect_albums = collect;
+        caps.collect_playlists = collect;
+        caps.follow_artists = json::boolean(json::field(*data, "follow"));
         caps.recommendations = json::boolean(json::field(*data, "recommendations"));
         co_return caps;
     }
@@ -285,21 +324,27 @@ namespace lyren::spotify {
     }
 
     Task<Result<void>> Client::like(std::string_view track_id, bool on, std::string_view service_url, std::string_view service_token) {
-        auto headers = auth_headers(service_token);
-        headers.push_back("Content-Type: application/json");
-        const std::string body = std::format(R"({{"track":"{}","on":{}}})", track_id, on ? "true" : "false");
-        auto response = co_await net::fetch_retry(loop_, http_, {.url = normalized_url(service_url) + "/like", .body = body, .headers = std::move(headers)}, net::Retry::never);
-        if (!response.error.empty()) {
-            co_return std::unexpected("Spotify service is not running; start it and try again");
-        }
-        Json value;
-        if (glz::read_json(value, response.body) || !value.is_object()) {
-            co_return std::unexpected("Spotify service returned invalid JSON");
-        }
-        if (!json::boolean(json::field(value, "ok"))) {
-            co_return std::unexpected(service_error(value, response.status));
-        }
-        co_return Result<void>{};
+        co_return co_await post("/like", std::format(R"({{"track":"{}","on":{}}})", track_id, on ? "true" : "false"), service_url, service_token);
+    }
+
+    Task<Result<void>> Client::follow(std::string_view artist_id, bool on, std::string_view service_url, std::string_view service_token) {
+        co_return co_await post("/follow", std::format(R"({{"artist":"{}","on":{}}})", artist_id, on ? "true" : "false"), service_url, service_token);
+    }
+
+    Task<Result<void>> Client::collect(std::string_view kind, std::string_view id, bool on, std::string_view service_url, std::string_view service_token) {
+        co_return co_await post("/collect", std::format(R"({{"kind":"{}","id":"{}","on":{}}})", kind, id, on ? "true" : "false"), service_url, service_token);
+    }
+
+    Task<Result<std::vector<Card>>> Client::collected_albums(std::string_view service_url, std::string_view service_token) {
+        co_return co_await get_cards("/library/collected/albums", service_url, service_token);
+    }
+
+    Task<Result<std::vector<Card>>> Client::collected_playlists(std::string_view service_url, std::string_view service_token) {
+        co_return co_await get_cards("/library/collected/playlists", service_url, service_token);
+    }
+
+    Task<Result<std::vector<Card>>> Client::followed_artists(std::string_view service_url, std::string_view service_token) {
+        co_return co_await get_cards("/library/followed-artists", service_url, service_token);
     }
 
     Task<Result<AlbumInfo>> Client::album(std::string_view id, std::string_view service_url, std::string_view service_token) {
@@ -389,6 +434,9 @@ namespace lyren::spotify {
         info.count = json::count(json::field(playlist, "count"), -1);
         if (json::field(playlist, "collected").is_boolean()) {
             info.collected = json::boolean(json::field(playlist, "collected"));
+        }
+        if (json::field(playlist, "owned").is_boolean()) {
+            info.owned = json::boolean(json::field(playlist, "owned"));
         }
         info.commentable = false;
         info.collectable = json::boolean(json::field(playlist, "collectable"));
